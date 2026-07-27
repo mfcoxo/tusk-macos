@@ -61,6 +61,11 @@ final class AppState {
     var editingConnection: Connection? = nil
     var connectingIDs: Set<UUID> = []
     var createTableTarget: CreateTableTarget? = nil
+    /// Why the last `tusk://` link couldn't be opened — shown as an alert, then cleared.
+    var deepLinkError: String? = nil
+    /// Links currently being opened, keyed by URL string. Not private only because
+    /// the routing lives in `AppState+DeepLink.swift`. See `openDeepLink`.
+    var inFlightDeepLinks: Set<String> = []
 
     init() {
         connections = ConnectionStore.shared.load()

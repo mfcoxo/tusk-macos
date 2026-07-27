@@ -46,6 +46,13 @@ struct TuskCommands: Commands {
         }
 
         CommandGroup(after: .windowArrangement) {
+            // The app has one Window rather than a WindowGroup, so there is no "New
+            // Window" to fall back on if it gets closed with the red button. This is
+            // the way back.
+            Button("Tusk Window") { openWindow(id: "main") }
+
+            Divider()
+
             Button("Show Next Tab") { appState.activateNextTab() }
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(appState.openTabs.count < 2)

@@ -80,6 +80,30 @@ _Generated from source: v2026.04.07-00_
 - Create `.sql` files and folders inline; rename inline; delete with confirmation (moved to Trash)
 - Open `.sql` files into a new query editor tab; open files marked with an accent dot
 
+## Deep Links
+
+Tusk registers the `tusk://` URL scheme, so a link from a script, a terminal, a note, or another app can open a table — optionally filtered to one row.
+
+```
+tusk://open/<schema>.<table>?<column>=<value>&conn=<connection name>
+```
+
+- `tusk://open/public.orders` — open the table
+- `tusk://open/public.orders?id=42` — open it filtered to `id = '42'`, shown as the same removable chip a followed link produces
+- `tusk://open/public.orders?id=42&conn=Production` — target a named connection
+- Test one from a terminal with `open "tusk://open/public.orders?id=42"`
+
+Details:
+
+- The table can be written `schema.table`, `schema/table`, or as a bare table name when only one schema has it (ambiguity is reported rather than guessed)
+- Schema and table are matched case-insensitively against the loaded schema
+- One filter per link, always an exact match. The value is bound as a parameter and cast to the column's own type, so uuid, enum, integer, and text columns all work from the same plain string
+- `conn` (or `connection`) names a connection, case-insensitively. Omit it to use the connection currently selected — or the only one, if a single connection exists. A column literally named `conn` or `connection` can't be filtered from a link
+- If the target connection isn't open yet, Tusk connects first — Keychain password, SSH tunnel, or Cloud SQL proxy as configured — then opens the tab
+- Percent-encode values containing spaces or `&` (`?name=Acme%20%26%20Sons`)
+- One tab per table, as everywhere else: a link into an already-open table re-filters that tab rather than opening a second one
+- A link that can't be opened — unknown connection, unknown table, failed connection — says so in an alert instead of failing silently
+
 ## Activity Monitor
 
 - Live view of active backend sessions for the selected connection

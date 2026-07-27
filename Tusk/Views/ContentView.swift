@@ -24,6 +24,17 @@ struct ContentView: View {
             AddConnectionSheet(connection: connection)
                 .environment(\.font, .system(size: contentFontSize, design: contentFontDesign.design))
         }
+        .alert(
+            "Can't Open Link",
+            isPresented: Binding(
+                get: { appState.deepLinkError != nil },
+                set: { if !$0 { appState.deepLinkError = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { appState.deepLinkError = nil }
+        } message: {
+            Text(appState.deepLinkError ?? "")
+        }
     }
 }
 

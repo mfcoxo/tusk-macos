@@ -88,7 +88,9 @@ struct SidebarView: View {
                 .frame(width: 280, height: 100)
             }
         }
-        .navigationTitle("Tusk")
+        // Empty rather than absent: with no title at all macOS falls back to the app
+        // name, which is the redundant "Tusk" we are trying to get rid of.
+        .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
