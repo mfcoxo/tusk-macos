@@ -31,12 +31,25 @@ struct SettingsView: View {
 private struct GeneralSettings: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("tusk.sidebar.showTableSizes")     private var showTableSizes     = false
+    @AppStorage("tusk.sidebar.showFileExplorer")   private var showFileExplorer   = true
+    @AppStorage("tusk.sidebar.showUsersAndRoles")  private var showUsersAndRoles  = true
+    @AppStorage("tusk.tabs.alwaysShow")            private var alwaysShowTabs     = true
     @AppStorage("tusk.dataBrowser.pageSize")       private var dataBrowserPageSize = 1_000
 
     var body: some View {
         Form {
             Section("Sidebar") {
                 Toggle("Show table sizes", isOn: $showTableSizes)
+                Toggle("Show file explorer", isOn: $showFileExplorer)
+                Toggle("Show Users & Roles", isOn: $showUsersAndRoles)
+            }
+
+            Section("Tabs") {
+                Toggle("Always show the tab bar", isOn: $alwaysShowTabs)
+                Text("When the tab bar is visible the table's own title row is hidden, since the tab already names it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Data Browser") {

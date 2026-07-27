@@ -90,6 +90,9 @@ Standard macOS settings window (⌘, or the sidebar gear), grouped into General,
 - Font family picker (sans-serif / serif / monospace) — separate settings for sidebar and content
 - Font size slider (11–17 pt in 1 pt steps) — separate settings for sidebar and content
 - Table size display toggle for schema sidebar
+- File explorer visibility toggle — hide the bottom sidebar pane to give the schema tree the full height
+- Users & Roles visibility toggle
+- Always show the tab bar — when it is visible the table's own title row is hidden, since the tab already names the table
 - Data browser page size setting (50 / 100 / 500 / 1 000 / 5 000)
 
 ## Keyboard Shortcuts

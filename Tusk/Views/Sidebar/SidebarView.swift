@@ -3,70 +3,27 @@ import SwiftUI
 struct SidebarView: View {
     @Bindable var appState: AppState
     @Environment(\.openSettings) private var openSettings
-    @AppStorage("tusk.sidebar.fontSize")       private var sidebarFontSize    = 13.0
-    @AppStorage("tusk.sidebar.fontDesign")     private var sidebarFontDesign: TuskFontDesign = .sansSerif
-    @AppStorage("tusk.sidebar.showTableSizes") private var showTableSizes     = false
+    @AppStorage("tusk.sidebar.fontSize")         private var sidebarFontSize    = 13.0
+    @AppStorage("tusk.sidebar.fontDesign")       private var sidebarFontDesign: TuskFontDesign = .sansSerif
+    @AppStorage("tusk.sidebar.showTableSizes")   private var showTableSizes     = false
+    @AppStorage("tusk.sidebar.showFileExplorer") private var showFileExplorer   = true
     @State private var filterText: String = ""
 
     var body: some View {
+        // The split view is kept in both states rather than collapsing to a bare
+        // pane. NSSplitView contributes the sidebar's top inset, so dropping it
+        // shifted the filter bar up against the title bar.
         VSplitView {
             // Top — connections + schema tree
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.tertiary)
-                        .font(.system(size: sidebarFontSize - 1))
-                    TextField("Filter…", text: $filterText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: sidebarFontSize, design: sidebarFontDesign.design))
-                    if !filterText.isEmpty {
-                        Button {
-                            filterText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.tertiary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.bar)
-                Divider()
-                List(selection: Binding(
-                    get: { appState.selectedSidebarItem },
-                    set: { newItem in
-                        appState.selectedSidebarItem = newItem
-                        if let item = newItem,
-                           case .table(let cid, let schema, let name) = item {
-                            appState.openOrActivateTableTab(
-                                connectionID: cid,
-                                schema: schema,
-                                tableName: name
-                            )
-                        }
-                    }
-                )) {
-                    ForEach(appState.connections) { connection in
-                        ConnectionSection(connection: connection, filterText: filterText)
-                    }
-                }
-                .listStyle(.sidebar)
-                .environment(\.font, .system(size: sidebarFontSize, design: sidebarFontDesign.design))
-            }
-            .frame(minHeight: 120)
-            .onChange(of: appState.clients.count) { _, _ in
-                filterText = ""
-            }
-            .onChange(of: appState.selectedConnectionID) { _, _ in
-                filterText = ""
-            }
+            schemaPane
 
             // Bottom — file explorer
-            FileExplorerView()
-                .frame(minHeight: 120)
-                .splitViewAutosaveName("tusk.sidebar.split")
-                .environment(\.font, .system(size: sidebarFontSize, design: sidebarFontDesign.design))
+            if showFileExplorer {
+                FileExplorerView()
+                    .frame(minHeight: 120)
+                    .splitViewAutosaveName("tusk.sidebar.split")
+                    .environment(\.font, .system(size: sidebarFontSize, design: sidebarFontDesign.design))
+            }
         }
         .onChange(of: showTableSizes) { _, enabled in
             guard enabled else { return }
@@ -118,12 +75,77 @@ struct SidebarView: View {
             ImportPgpassSheet()
         }
     }
+
+    // MARK: - Schema pane
+
+    /// Connection filter + schema tree. Extracted so it can render either as the
+    /// top pane of the split view or, when the file explorer is hidden, on its own.
+    private var schemaPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.tertiary)
+                    .font(.system(size: sidebarFontSize - 1))
+                TextField("Filter…", text: $filterText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: sidebarFontSize, design: sidebarFontDesign.design))
+                if !filterText.isEmpty {
+                    Button {
+                        filterText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.bar)
+            Divider()
+            List(selection: Binding(
+                get: { appState.selectedSidebarItem },
+                set: { newItem in
+                    appState.selectedSidebarItem = newItem
+                    if let item = newItem,
+                       case .table(let cid, let schema, let name) = item {
+                        appState.openOrActivateTableTab(
+                            connectionID: cid,
+                            schema: schema,
+                            tableName: name
+                        )
+                    }
+                }
+            )) {
+                ForEach(appState.connections) { connection in
+                    ConnectionSection(connection: connection, filterText: filterText)
+                }
+            }
+            .listStyle(.sidebar)
+            .environment(\.font, .system(size: sidebarFontSize, design: sidebarFontDesign.design))
+            // Row height under `.sidebar` comes from NSTableView.rowSizeStyle, which
+            // SwiftUI takes from this value — it defaults to the system-wide sidebar
+            // icon size, so a machine set to Large gets 40pt rows. .small is 24pt.
+            // This is the only lever that works: `defaultMinListRowHeight`, controlSize
+            // and vertical listRowInsets are all no-ops under this list style, and
+            // a .frame(height:) on the content can only ever make a row taller.
+            .environment(\.sidebarRowSize, .small)
+        }
+        .frame(minHeight: 120)
+        .onChange(of: appState.clients.count) { _, _ in
+            filterText = ""
+        }
+        .onChange(of: appState.selectedConnectionID) { _, _ in
+            filterText = ""
+        }
+    }
 }
 
 // MARK: - Per-connection section
 
 private struct ConnectionSection: View {
     @Environment(AppState.self) private var appState
+    @AppStorage("tusk.sidebar.showUsersAndRoles") private var showUsersAndRoles = true
     let connection: Connection
     var filterText: String = ""
 
@@ -222,7 +244,9 @@ private struct ConnectionSection: View {
     var body: some View {
         Section {
             if isConnected {
-                UsersAndRolesSection(connection: connection)
+                if showUsersAndRoles {
+                    UsersAndRolesSection(connection: connection)
+                }
                 ForEach(schemas, id: \.id) { schema in
                     SchemaRow(
                         schema: schema.name,
@@ -338,6 +362,7 @@ private struct SchemaRow: View {
                             } icon: {
                                 Image(systemName: "eye")
                             }
+                            .sidebarRow()
                             .tag(SidebarItem.table(
                                 connectionID: connection.id,
                                 schema: view.schema,
@@ -370,6 +395,7 @@ private struct SchemaRow: View {
                             } icon: {
                                 Image(systemName: "arrow.clockwise")
                             }
+                            .sidebarRow()
                             .onTapGesture { appState.openSequenceTab(for: connection, schema: seq.schema, sequenceName: seq.name) }
                             .contextMenu {
                                 Button("Copy Name") { copyToPasteboard(seq.name) }
@@ -396,6 +422,7 @@ private struct SchemaRow: View {
                             } icon: {
                                 Image(systemName: "function")
                             }
+                            .sidebarRow()
                             .onTapGesture { appState.openFunctionTab(for: connection, fn: fn) }
                             .contextMenu {
                                 Button("Copy Name") { copyToPasteboard(fn.name) }
@@ -421,6 +448,7 @@ private struct SchemaRow: View {
                       : .system(size: sidebarFontSize, design: sidebarFontDesign.design))
                 .foregroundStyle(isEmpty || isSystemSchema ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .sidebarRow()
                 .contentShape(Rectangle())
                 .onTapGesture { isExpanded.toggle() }
                 .contextMenu {
@@ -458,6 +486,7 @@ private struct SchemaRow: View {
             } icon: {
                 Image(systemName: "tablecells")
             }
+            .sidebarRow()
             .tag(SidebarItem.table(
                 connectionID: connection.id,
                 schema: table.schema,
@@ -489,6 +518,7 @@ private struct SchemaRow: View {
                 .monospacedDigit()
         }
         .frame(maxWidth: .infinity)
+        .sidebarRow()
         .contentShape(Rectangle())
     }
 
@@ -825,7 +855,7 @@ private struct UsersAndRolesSection: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             if !isLoaded {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Loading…")
                         .font(.system(size: sidebarFontSize - 1, design: sidebarFontDesign.design))
@@ -842,12 +872,14 @@ private struct UsersAndRolesSection: View {
                             } icon: {
                                 Image(systemName: "person")
                             }
+                            .sidebarRow()
                             .onTapGesture { appState.openRoleTab(for: connection, roleName: user.name) }
                         }
                     } label: {
                         Text("Users")
                             .font(.system(size: sidebarFontSize, design: sidebarFontDesign.design))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .sidebarRow()
                             .contentShape(Rectangle())
                             .onTapGesture { usersExpanded.toggle() }
                     }
@@ -863,12 +895,14 @@ private struct UsersAndRolesSection: View {
                             } icon: {
                                 Image(systemName: "person.2")
                             }
+                            .sidebarRow()
                             .onTapGesture { appState.openRoleTab(for: connection, roleName: role.name) }
                         }
                     } label: {
                         Text("Roles")
                             .font(.system(size: sidebarFontSize, design: sidebarFontDesign.design))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .sidebarRow()
                             .contentShape(Rectangle())
                             .onTapGesture { rolesExpanded.toggle() }
                     }
@@ -891,6 +925,7 @@ private struct UsersAndRolesSection: View {
                     Image(systemName: "person.2")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .sidebarRow()
                 .contentShape(Rectangle())
                 .onTapGesture {
                     isExpanded.toggle()
@@ -945,6 +980,7 @@ private struct EnumValueRow: View {
                     .font(.system(size: sidebarFontSize - 1, design: sidebarFontDesign.design))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
+                    .sidebarRow()
             }
         } label: {
             Label {
@@ -953,6 +989,7 @@ private struct EnumValueRow: View {
             } icon: {
                 Image(systemName: "list.bullet")
             }
+            .sidebarRow()
             .onTapGesture {
                 appState.openEnumTab(for: connection, schema: enumInfo.schema, enumName: enumInfo.name)
             }
@@ -1042,9 +1079,12 @@ private struct ConnectionHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             if isConnecting {
+                // scaleEffect doesn't shrink the layout bounds, so the spinner
+                // overflows its frame and crowds the label without the padding.
                 ProgressView()
                     .scaleEffect(0.5)
                     .frame(width: 8, height: 8)
+                    .padding(.trailing, 3)
                     .tint(connection.color.color)
             } else if isConnected {
                 Circle()
@@ -1242,5 +1282,25 @@ private struct CloudSQLProxyBadge: View {
             .font(.system(size: fontSize - 3))
             .foregroundStyle(tint)
             .help(label)
+    }
+}
+
+// MARK: - Sidebar row density
+
+private extension View {
+    /// Sizes a sidebar row, a little above the 24pt floor `\.sidebarRowSize == .small`
+    /// imposes on the List (see `schemaPane`).
+    ///
+    /// A row is `max(styleHeight, contentHeight)` tall, so growing the content is the
+    /// only way to add breathing room back — a height *below* 24 is simply ignored.
+    /// This is a `minHeight` rather than a fixed height so that raising the sidebar
+    /// font size grows the row with it instead of clipping descenders.
+    ///
+    /// The leading padding is what separates a row from its disclosure chevron —
+    /// without it the triangle sits flush against the row's icon.
+    func sidebarRow() -> some View {
+        frame(minHeight: 28, maxHeight: .infinity, alignment: .leading)
+            .padding(.leading, 5)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
     }
 }

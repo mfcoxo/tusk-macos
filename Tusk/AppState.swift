@@ -344,7 +344,9 @@ final class AppState {
         }
         let tab = DetailTab(
             id: UUID(),
-            title: tableName,
+            // Schema-qualified: the same table name commonly exists in many schemas,
+            // and two tabs reading just "orders" are indistinguishable.
+            title: "\(schema).\(tableName)",
             icon: "tablecells",
             kind: .table(connectionID: connectionID, schema: schema, tableName: tableName)
         )
@@ -468,7 +470,7 @@ final class AppState {
         }
         let tab = DetailTab(
             id: UUID(),
-            title: enumName,
+            title: "\(schema).\(enumName)",
             icon: "list.bullet",
             kind: .enumType(connectionID: connection.id, schema: schema, enumName: enumName)
         )
@@ -486,7 +488,7 @@ final class AppState {
         }
         let tab = DetailTab(
             id: UUID(),
-            title: sequenceName,
+            title: "\(schema).\(sequenceName)",
             icon: "arrow.clockwise",
             kind: .sequence(connectionID: connection.id, schema: schema, sequenceName: sequenceName)
         )
@@ -504,7 +506,7 @@ final class AppState {
         }
         let tab = DetailTab(
             id: UUID(),
-            title: fn.name,
+            title: "\(fn.schema).\(fn.name)",
             icon: "function",
             kind: .function(connectionID: connection.id, schema: fn.schema, functionName: fn.name, oid: fn.oid)
         )
