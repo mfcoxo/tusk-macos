@@ -50,7 +50,7 @@ _Generated from source: v2026.04.07-00_
 - Show, hide, and reorder columns — right-click a header for Hide Column or Configure Columns; order and visibility persist per table
 - Column links: foreign key values render as clickable links; clicking one opens the referenced table in a new tab, filtered to the matching rows
 - Links can also be configured by hand for columns without a declared foreign key; a configured link overrides the foreign key
-- Link-opened tabs show a removable chip for the constraint
+- Link-opened tabs show a removable chip for the constraint, and an exact row count alongside the table estimate
 - Derived columns — surface a SQL expression such as `data->>'vehicleId'` as a real grid column, so values inside a JSON blob can be sorted, filtered, and linked like any other
 - Discover keys: sample a `json`/`jsonb` column's top-level keys (first 1 000 object rows) and add any of them as a derived column in one click
 - Inline row editing via primary key (tables only); derived columns are read-only and excluded from copied INSERT statements
