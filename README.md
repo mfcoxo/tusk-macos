@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.svg" width="320" alt="Tusk icon" />
+  <img src="icon.png" width="320" alt="Tusk icon" />
 </p>
 
 # Tusk
