@@ -161,23 +161,10 @@ private struct DetailTabItem: View {
     var tooltip: String { queryTab?.sourceURL?.path ?? "" }
 
     var connectionColor: Color? {
-        switch tab.kind {
-        case .table(let connID, _, _):
-            return connection(for: connID)?.color.color
-        case .activityMonitor(let connID):
-            return connection(for: connID)?.color.color
-        case .role(let connID, _):
-            return connection(for: connID)?.color.color
-        case .queryEditor:
-            guard let connID = queryTab?.connectionID else { return nil }
-            return connection(for: connID)?.color.color
-        case .enumType(let connID, _, _):
-            return connection(for: connID)?.color.color
-        case .sequence(let connID, _, _):
-            return connection(for: connID)?.color.color
-        case .function(let connID, _, _, _):
-            return connection(for: connID)?.color.color
-        }
+        // Query editors carry their connection on the QueryTab; every other kind
+        // knows its own.
+        guard let connID = tab.kind.connectionID ?? queryTab?.connectionID else { return nil }
+        return connection(for: connID)?.color.color
     }
 
     var body: some View {

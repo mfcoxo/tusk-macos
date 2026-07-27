@@ -247,16 +247,14 @@ final class AppState {
 
         // Close all detail tabs belonging to this connection
         let tabsToClose = openTabs.filter { tab in
-            switch tab.kind {
-            case .table(let cid, _, _): return cid == connection.id
-            case .activityMonitor(let cid): return cid == connection.id
-            case .role(let cid, _): return cid == connection.id
-            case .queryEditor(let qid):
-                return queryTabs.first(where: { $0.id == qid })?.connectionID == connection.id
-            case .enumType(let cid, _, _): return cid == connection.id
-            case .sequence(let cid, _, _): return cid == connection.id
-            case .function(let cid, _, _, _): return cid == connection.id
+            if let cid = tab.kind.connectionID {
+                return cid == connection.id
             }
+            // Query editors carry their connection on the QueryTab, not the kind.
+            if case .queryEditor(let qid) = tab.kind {
+                return queryTabs.first(where: { $0.id == qid })?.connectionID == connection.id
+            }
+            return false
         }
         for tab in tabsToClose { closeDetailTab(tab.id) }
 
@@ -601,8 +599,7 @@ final class AppState {
 
         // Close table tabs belonging to this connection — they were for the old database
         let tabsToClose = openTabs.filter {
-            if case .table(let cid, _, _) = $0.kind { return cid == connectionID }
-            return false
+            $0.kind.isTableBacked && $0.kind.connectionID == connectionID
         }
         for tab in tabsToClose { closeDetailTab(tab.id) }
 
@@ -803,6 +800,34 @@ struct DetailTab: Identifiable, Hashable {
         case enumType(connectionID: UUID, schema: String, enumName: String)
         case sequence(connectionID: UUID, schema: String, sequenceName: String)
         case function(connectionID: UUID, schema: String, functionName: String, oid: UInt32)
+
+        /// The connection this tab belongs to. Nil only for query editors, whose
+        /// connection lives on the `QueryTab` and can be reassigned.
+        var connectionID: UUID? {
+            switch self {
+            case .table(let cid, _, _),
+                 .activityMonitor(let cid),
+                 .role(let cid, _),
+                 .enumType(let cid, _, _),
+                 .sequence(let cid, _, _),
+                 .function(let cid, _, _, _):
+                return cid
+            case .queryEditor:
+                return nil
+            }
+        }
+
+        /// True for tabs that render a table's rows. Those are bound to one database
+        /// and must close when the connection switches to another. Exhaustive on
+        /// purpose: a new kind will not compile until it has been classified.
+        var isTableBacked: Bool {
+            switch self {
+            case .table:
+                return true
+            case .activityMonitor, .role, .queryEditor, .enumType, .sequence, .function:
+                return false
+            }
+        }
     }
 
     static func == (lhs: DetailTab, rhs: DetailTab) -> Bool { lhs.id == rhs.id }
