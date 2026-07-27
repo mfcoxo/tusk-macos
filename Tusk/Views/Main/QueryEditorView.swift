@@ -1535,6 +1535,11 @@ struct ResultsGrid: View {
         if case .text(let s) = cell, s.isEmpty {
             return Text("''").foregroundStyle(.tertiary).italic()
         }
+        // A checkbox reads at a glance in a way "true" / "false" never does.
+        if case .bool(let flag) = cell {
+            let box = Text(Image(systemName: flag ? "checkmark.square.fill" : "square"))
+            return flag ? box.foregroundStyle(.tint) : box.foregroundStyle(.secondary)
+        }
         return Text(cell.displayValue).foregroundStyle(.primary)
     }
 
@@ -1544,9 +1549,11 @@ struct ResultsGrid: View {
         if isSelected {
             return Color.accentColor.opacity(0.15)
         }
+        // The tinted stripe leads. With the plain colour first, row 0 shares the
+        // header's background and reads as part of it rather than as data.
         return rowIndex.isMultiple(of: 2)
-            ? Color(nsColor: .controlAlternatingRowBackgroundColors[0])
-            : Color(nsColor: .controlAlternatingRowBackgroundColors[1])
+            ? Color(nsColor: .controlAlternatingRowBackgroundColors[1])
+            : Color(nsColor: .controlAlternatingRowBackgroundColors[0])
     }
 
     // MARK: - Mouse selection
