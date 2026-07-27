@@ -1062,19 +1062,45 @@ struct ResultsGrid: View {
     @State private var selectedRows: Set<Int> = []
     @State private var lastSelectedRow: Int? = nil
     @FocusState private var isFocused: Bool
-    @AppStorage("tusk.content.fontSize") private var contentFontSize = 13.0
+    @AppStorage("tusk.content.fontSize")   private var contentFontSize   = 13.0
+    /// Read only to measure with — the grid itself inherits the font from the
+    /// detail area, but a fit has to know which family it is measuring in.
+    @AppStorage("tusk.content.fontDesign") private var contentFontDesign: TuskFontDesign = .sansSerif
     @State private var scrollProxy: ScrollViewProxy? = nil
     @State private var keyboardCursor: Int? = nil
 
     // Column layout — order, visibility, pinning, widths and links all live in the
     // per-table config, read from and written back to TableConfigStore.
     private let defaultColumnWidth: CGFloat = 150
+    /// Width of the resize strip at a column's right edge. Shared with the header's
+    /// own cursor region, which is inset by exactly this much to stay clear of it.
+    private let resizeHandleWidth: CGFloat = 6
+    /// Narrowest a column can be made, by either the drag handle or a fit.
+    private let minColumnWidth: CGFloat = 50
+    /// Widest a fit will go. Without a ceiling, one JSON or description column takes
+    /// the whole window and pushes every other column off the right edge.
+    private let maxFittedWidth: CGFloat = 500
+    /// How much of a value a fit measures. Anything longer is already past
+    /// `maxFittedWidth` at any usable font size, so a 50 kB JSON blob costs no more
+    /// to measure than a word does.
+    private let fitSampleLength = 200
     /// Vertical padding inside a data cell — the breathing room above and below the
     /// text. Also what the page-scroll maths measures a row by, so the two cannot
     /// drift apart.
     private let cellVerticalPadding: CGFloat = 5
     @State private var config = TableViewConfig()
-    @State private var dragStartWidths: [Int: CGFloat] = [:]
+    /// The resize in progress. One at a time — there is only one pointer — so this is
+    /// a single value rather than a table keyed by column, which is also what keeps a
+    /// leftover entry from ever landing on the wrong column after a reorder.
+    @State private var columnDrag: ColumnDrag? = nil
+
+    private struct ColumnDrag {
+        let column: String
+        /// Fixed for the life of one gesture and different between two, which is what
+        /// lets a new drag be told apart from a continuing one.
+        let startLocation: CGPoint
+        let startWidth: CGFloat
+    }
     @State private var syncedRow: Int? = nil
     @State private var showingColumnConfig = false
     /// Set when a clicked cell has more than one link and the user must pick one.
@@ -1086,6 +1112,80 @@ struct ResultsGrid: View {
 
     private func columnWidth(_ colIndex: Int) -> CGFloat {
         config.widths[columnName(colIndex)].map { CGFloat($0) } ?? defaultColumnWidth
+    }
+
+    // MARK: - Fit column to contents
+
+    /// Sizes a column to the widest thing in it, clamped at both ends. Only the rows
+    /// in hand are measured — the rest of the table is a query away, and the user
+    /// asked to fit what they are looking at.
+    private func fitColumnToContents(_ colIndex: Int) {
+        let name = columnName(colIndex)
+        guard !name.isEmpty else { return }
+        config.widths[name] = Double(fittedWidth(colIndex))
+        persistConfig()
+    }
+
+    private func fittedWidth(_ colIndex: Int) -> CGFloat {
+        // 8pt of padding either side of the text, plus 2pt of slack so the last
+        // glyph never sits under the cell border, which is drawn inside the frame.
+        let chrome: CGFloat = 18
+        let cellFont = gridFont(weight: .regular)
+        var widest = measuredWidth(columnName(colIndex), font: gridFont(weight: .semibold))
+            + headerAccessoryWidth(colIndex)
+
+        for row in result.rows where row.indices.contains(colIndex) {
+            // Everything past the ceiling fits identically, so there is nothing left
+            // to learn from the remaining rows.
+            guard widest + chrome < maxFittedWidth else { break }
+            widest = max(widest, renderedWidth(row[colIndex], font: cellFont))
+        }
+        return min(max(widest + chrome, minColumnWidth), maxFittedWidth)
+    }
+
+    /// The width of what a cell actually shows, which is not always `displayValue`:
+    /// a boolean renders as a checkbox and an empty string as `''`. Fitting to
+    /// `displayValue` would size a boolean column for the word "false".
+    private func renderedWidth(_ cell: QueryCell, font: NSFont) -> CGFloat {
+        switch cell {
+        // A symbol rather than text. Square SF Symbols lay out at roughly 1.2× the
+        // point size, which no string measures out to.
+        case .bool:                        return CGFloat(contentFontSize) * 1.2
+        case .null:                        return measuredWidth("NULL", font: font)
+        case .text(let s) where s.isEmpty: return measuredWidth("''", font: font)
+        default:
+            // Cells are single-line, so only the first line is ever on screen — and
+            // only a bounded prefix of it, since anything longer is past the ceiling.
+            let visible = cell.displayValue.prefix { !$0.isNewline }.prefix(fitSampleLength)
+            return measuredWidth(String(visible), font: font)
+        }
+    }
+
+    private func measuredWidth(_ text: String, font: NSFont) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+    }
+
+    /// Room for the link glyph and the sort arrow, which sit beside the header label.
+    private func headerAccessoryWidth(_ colIndex: Int) -> CGFloat {
+        var extra: CGFloat = 0
+        if !links(forColumn: columnName(colIndex)).isEmpty { extra += 16 }
+        if sortColumn == columnName(colIndex) { extra += 14 }
+        return extra
+    }
+
+    /// AppKit's match for the SwiftUI font the grid renders in, so what is measured
+    /// here is the width the text will actually take up.
+    private func gridFont(weight: NSFont.Weight) -> NSFont {
+        let size = CGFloat(contentFontSize)
+        let system = NSFont.systemFont(ofSize: size, weight: weight)
+        switch contentFontDesign {
+        case .sansSerif:  return system
+        case .monospaced: return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        case .serif, .rounded:
+            let design: NSFontDescriptor.SystemDesign = contentFontDesign == .serif ? .serif : .rounded
+            guard let descriptor = system.fontDescriptor.withDesign(design) else { return system }
+            return NSFont(descriptor: descriptor, size: size) ?? system
+        }
     }
 
     private func loadConfig() {
@@ -1431,10 +1531,7 @@ struct ResultsGrid: View {
                     }
                 }
             ))
-            .onHover { inside in
-                guard followable != nil else { return }
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+            .cursor(.pointingHand, active: followable != nil)
             .contextMenu {
                 if let (links, value) = followable {
                     ForEach(links, id: \.self) { link in
@@ -1542,36 +1639,60 @@ struct ResultsGrid: View {
             .onTapGesture {
                 onSortByColumn?(col.name)
             }
-            .onHover { inside in
-                if onSortByColumn != nil {
-                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                }
-            }
+            // Inset by the handle's width so the sort cursor stops where the resize
+            // cursor starts, rather than the two overlapping and racing for it.
+            .cursor(.pointingHand, active: onSortByColumn != nil, trailingInset: resizeHandleWidth)
 
             // Drag handle on right edge
             Color.clear
-                .frame(width: 6)
+                .frame(width: resizeHandleWidth)
                 .contentShape(Rectangle())
-                .onHover { inside in
-                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                }
+                .help("Drag to resize · double-click to fit the column to its contents")
+                .cursor(.resizeLeftRight)
+                // Simultaneous rather than exclusive: the drag below needs a point of
+                // movement before it starts, so a double-click that stays put is
+                // never competing with one.
+                .simultaneousGesture(
+                    TapGesture(count: 2).onEnded { fitColumnToContents(colIndex) }
+                )
+                // Global, not the default local space. This handle is pinned to the
+                // trailing edge of a frame whose width is what the drag writes, so it
+                // moves as it is dragged — and a local translation, measured against
+                // the handle's own moving frame, is reduced by exactly the amount just
+                // applied. That feedback has slope -1: it does not converge, it flips
+                // between the old width and the new one on every layout pass.
                 .gesture(
-                    DragGesture(minimumDistance: 1)
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { value in
-                            if dragStartWidths[colIndex] == nil {
-                                dragStartWidths[colIndex] = columnWidth(colIndex)
+                            // `onEnded` does not fire when a gesture is cancelled, so
+                            // a start width left behind would seed the next drag and
+                            // snap the column back to where the last one began.
+                            let startWidth: CGFloat
+                            if let drag = columnDrag, drag.column == col.name,
+                               drag.startLocation == value.startLocation {
+                                startWidth = drag.startWidth
+                            } else {
+                                startWidth = columnWidth(colIndex)
+                                columnDrag = ColumnDrag(column: col.name,
+                                                        startLocation: value.startLocation,
+                                                        startWidth: startWidth)
                             }
-                            let startWidth = dragStartWidths[colIndex]!
-                            config.widths[col.name] = Double(max(50, startWidth + value.translation.width))
+                            config.widths[col.name] = Double(max(minColumnWidth, startWidth + value.translation.width))
                         }
                         .onEnded { _ in
-                            dragStartWidths.removeValue(forKey: colIndex)
+                            columnDrag = nil
                             persistConfig()
                         }
                 )
         }
         .contextMenu {
             if configKey != nil {
+                // The same action as double-clicking the divider, which is not a
+                // thing anyone finds without being told.
+                Button("Fit Column to Contents") { fitColumnToContents(colIndex) }
+
+                Divider()
+
                 if isPinned {
                     Button("Unpin Column") {
                         config.pinned.remove(col.name)

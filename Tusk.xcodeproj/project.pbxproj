@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		09F7AFD95AF9BDFDD6F815FE /* CursorRect.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF644D5B57B257CEC7BFA7E9 /* CursorRect.swift */; };
 		0D8DDDD1DAF8C4B529F3301C /* SequenceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7463E8EFBD3C2C180D34F4A9 /* SequenceDetailView.swift */; };
 		166F02A3D80B0F112F3C008C /* DatabaseClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3E61CFF0505201909FC54F /* DatabaseClient.swift */; };
 		16C056E3414DCF8938D6DFA4 /* QueryEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54DB2C1EDCFE2EC1D9FC21ED /* QueryEditorView.swift */; };
@@ -98,6 +99,7 @@
 		CD380525258BD900E61098D9 /* CreateRoleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateRoleSheet.swift; sourceTree = "<group>"; };
 		D84F6197423F6B815DCFF5EC /* TableDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableDetailView.swift; sourceTree = "<group>"; };
 		DAC42E3023CAE6227191B992 /* TuskApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuskApp.swift; sourceTree = "<group>"; };
+		DF644D5B57B257CEC7BFA7E9 /* CursorRect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CursorRect.swift; sourceTree = "<group>"; };
 		E076541405A093D0D492A269 /* PgpassImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PgpassImporter.swift; sourceTree = "<group>"; };
 		E1576217C7FBD3F87C830FD0 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		E1B1C7B5BED9E0D467D5CFED /* ConnectionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStore.swift; sourceTree = "<group>"; };
@@ -185,6 +187,7 @@
 		6E7B1A76049F7074E3A3CEF0 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				DF644D5B57B257CEC7BFA7E9 /* CursorRect.swift */,
 				1F1C8E9BF3BF31794B0FF27A /* SettingsPopover.swift */,
 				64EF8F3C6D1DAA9DADEBD38E /* SplitViewAutosave.swift */,
 			);
@@ -366,6 +369,7 @@
 				6E83A0905EA999292F8C7622 /* CreateIndexSheet.swift in Sources */,
 				1E2EFB66DF5C011F0EA60127 /* CreateRoleSheet.swift in Sources */,
 				51A6EB67E1B6BA69959B4E7D /* CreateTableSheet.swift in Sources */,
+				09F7AFD95AF9BDFDD6F815FE /* CursorRect.swift in Sources */,
 				D2C2E33CC9F0F6438C8814A7 /* DataBrowserView.swift in Sources */,
 				166F02A3D80B0F112F3C008C /* DatabaseClient.swift in Sources */,
 				4485D687490F834C172D3905 /* EnumDetailView.swift in Sources */,

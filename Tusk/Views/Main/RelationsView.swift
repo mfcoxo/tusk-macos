@@ -127,10 +127,12 @@ struct RelationsView: View {
                 }
 
                 // Surrounding nodes
+                // No cursor cleanup on disappear: a node torn down while hovered used
+                // to leak a pushed cursor, which is the whole class of bug the
+                // tracking area in `CursorRect` removes.
                 ForEach(Array(edges.enumerated()), id: \.element.id) { i, edge in
                     relatedNodeView(edge)
                         .position(positions[i])
-                        .onDisappear { NSCursor.pop() }
                 }
 
                 // Focal (center) node — on top
@@ -237,9 +239,7 @@ struct RelationsView: View {
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(borderColor.opacity(0.7), lineWidth: 1.5)
             )
-            .onHover { inside in
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+            .cursor(.pointingHand)
             .onTapGesture {
                 appState.openOrActivateTableTab(
                     connectionID: connectionID,
