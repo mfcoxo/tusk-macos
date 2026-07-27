@@ -32,6 +32,7 @@ private struct GeneralSettings: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("tusk.sidebar.showTableSizes")     private var showTableSizes     = false
     @AppStorage("tusk.session.restoreConnections") private var restoreConnections = true
+    @AppStorage("tusk.session.restoreTabs")        private var restoreTabs        = true
     @AppStorage("tusk.dataBrowser.pageSize")       private var dataBrowserPageSize = 1_000
 
     var body: some View {
@@ -43,6 +44,12 @@ private struct GeneralSettings: View {
             Section("Startup") {
                 Toggle("Reconnect on launch", isOn: $restoreConnections)
                 Text("Reopens the connections that were live when Tusk last closed, on the database each one was browsing. Connections you disconnected stay closed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Toggle("Reopen tabs on launch", isOn: $restoreTabs)
+                Text("Restores the tabs that were open, including the text in each query editor. Tabs on a connection that doesn't come back are reopened if you connect to it later.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

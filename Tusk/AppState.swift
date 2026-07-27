@@ -67,6 +67,16 @@ final class AppState {
     /// Guards session restore against running twice, which a second window would
     /// otherwise cause.
     private var hasRestoredSession = false
+    /// Nothing is written back to the saved tab bar until it has been read — without
+    /// this, quitting during a slow launch would persist the empty bar over it.
+    @ObservationIgnored private var hasRestoredTabs = false
+    /// Debounces tab persistence. A query tab's text is part of what is saved, and
+    /// that changes on every keystroke.
+    @ObservationIgnored private var tabPersistTask: Task<Void, Never>? = nil
+    /// Saved tabs whose connection was not up when the session was restored. Held
+    /// rather than discarded, so a host that was unreachable at launch — behind a VPN
+    /// that was not connected yet — does not silently cost the tabs that were on it.
+    @ObservationIgnored private var pendingTabs: [PersistedTab] = []
 
     init() {
         connections = ConnectionStore.shared.load()
@@ -229,19 +239,33 @@ final class AppState {
         } else {
             await loadDatabases(for: connection)
         }
+
+        // Last, so the tabs land on a connection with its schema already in hand.
+        await openPendingTabs(for: connection.id)
     }
 
     // MARK: - Session restore
 
-    /// Brings back the connections that were live when the app last closed. Driven
-    /// from `ContentView`'s task, since `init` cannot await.
-    ///
-    /// Connections come up concurrently — one unreachable host behind a VPN should
-    /// not hold up the three that are fine — and a failure leaves the row
-    /// disconnected with the reason on its badge, not a modal in the way.
+    /// Brings back what was open when the app last closed — the connections first,
+    /// then the tabs that were on them. Driven from `ContentView`'s task, since `init`
+    /// cannot await.
     func restoreSession() async {
         guard !hasRestoredSession else { return }
         hasRestoredSession = true
+        await restoreConnections()
+        await restoreTabs()
+        // Armed only once the bar holds what it should. Tracking from any earlier
+        // point would let a change made during the restore write the half-built bar
+        // over the saved one.
+        trackTabChanges()
+    }
+
+    /// Reopens the connections that were live at quit.
+    ///
+    /// They come up concurrently — one unreachable host behind a VPN should not hold
+    /// up the three that are fine — and a failure leaves the row disconnected with the
+    /// reason on its badge, not a modal in the way.
+    private func restoreConnections() async {
         guard UserDefaults.standard.object(forKey: "tusk.session.restoreConnections") as? Bool ?? true else { return }
 
         let saved = SessionStore.shared.activeConnections
@@ -284,6 +308,238 @@ final class AppState {
         SessionStore.shared.selectedConnection = selectedConnectionID
     }
 
+    // MARK: - Tab restore
+
+    /// Reopens the detail tabs that were showing at quit, in bar order, and activates
+    /// the one that was on top.
+    ///
+    /// Every kind but a query editor needs a live client to render, so a tab whose
+    /// connection did not come back is held in `pendingTabs` instead of being dropped
+    /// — `openPendingTabs` brings it in if that connection is opened later.
+    private func restoreTabs() async {
+        defer { hasRestoredTabs = true }
+        guard UserDefaults.standard.object(forKey: "tusk.session.restoreTabs") as? Bool ?? true else { return }
+
+        var tabToActivate: DetailTab? = nil
+        for persisted in SessionStore.shared.loadOpenTabs() {
+            guard let kind = persisted.kind else { continue }
+            // A query editor holds its own contents and renders without a client —
+            // it is the one kind that restores whether or not anything is connected.
+            if kind != .queryEditor {
+                guard let connectionID = persisted.connectionID else { continue }
+                guard clients[connectionID] != nil else {
+                    pendingTabs.append(persisted)
+                    continue
+                }
+            }
+            guard let tab = await restoreTab(persisted) else { continue }
+            if persisted.isActive { tabToActivate = tab }
+        }
+
+        // Falling back to the first tab matters: the detail area renders every tab
+        // stacked and shows only the active one, so a bar with nothing active is a
+        // blank pane.
+        if let tabToActivate {
+            activateDetailTab(tabToActivate)
+        } else if let first = openTabs.first {
+            activateDetailTab(first)
+        }
+    }
+
+    /// Rebuilds one saved tab and appends it to the bar. Returns nil for a record
+    /// missing something the tab cannot be rebuilt without.
+    @discardableResult
+    private func restoreTab(_ persisted: PersistedTab) async -> DetailTab? {
+        guard let kind = persisted.kind else { return nil }
+        let connectionID = persisted.connectionID
+        let tab: DetailTab
+
+        switch kind {
+        case .queryEditor:
+            var queryTab = QueryTab()
+            queryTab.connectionID = connectionID
+            queryTab.connectionName = connectionID.flatMap { id in
+                connections.first(where: { $0.id == id })?.name
+            } ?? ""
+            queryTab.title = persisted.title ?? "Query"
+            queryTab.sourceURL = persisted.sourceURL
+            if let url = persisted.sourceURL {
+                // A file tab writes through to disk as it is typed in, so the file is
+                // the fresher of the two copies. The saved text is the fallback for a
+                // file that has since been moved or deleted.
+                let onDisk = await Task.detached(priority: .userInitiated) {
+                    try? String(contentsOf: url, encoding: .utf8)
+                }.value
+                queryTab.sql = onDisk ?? persisted.sql ?? ""
+            } else {
+                queryTab.sql = persisted.sql ?? ""
+            }
+            queryTabs.append(queryTab)
+            tab = DetailTab(
+                id: UUID(),
+                title: queryTab.title,
+                icon: persisted.sourceURL != nil ? "doc.text" : "terminal",
+                kind: .queryEditor(queryTabID: queryTab.id)
+            )
+
+        case .table:
+            guard let connectionID, let schema = persisted.schema, let name = persisted.name else { return nil }
+            let tableTab = DetailTab(
+                id: UUID(),
+                title: "\(schema).\(name)",
+                icon: "tablecells",
+                kind: .table(connectionID: connectionID, schema: schema, tableName: name)
+            )
+            tableTabFilters[tableTab.id] = persisted.lockedFilter
+            tab = tableTab
+
+        case .activityMonitor:
+            guard let connectionID else { return nil }
+            tab = DetailTab(id: UUID(), title: "Activity", icon: "waveform.path.ecg",
+                            kind: .activityMonitor(connectionID: connectionID))
+
+        case .role:
+            guard let connectionID, let name = persisted.name else { return nil }
+            tab = DetailTab(id: UUID(), title: name, icon: "person",
+                            kind: .role(connectionID: connectionID, roleName: name))
+
+        case .enumType:
+            guard let connectionID, let schema = persisted.schema, let name = persisted.name else { return nil }
+            tab = DetailTab(id: UUID(), title: "\(schema).\(name)", icon: "list.bullet",
+                            kind: .enumType(connectionID: connectionID, schema: schema, enumName: name))
+
+        case .sequence:
+            guard let connectionID, let schema = persisted.schema, let name = persisted.name else { return nil }
+            tab = DetailTab(id: UUID(), title: "\(schema).\(name)", icon: "arrow.clockwise",
+                            kind: .sequence(connectionID: connectionID, schema: schema, sequenceName: name))
+
+        case .function:
+            guard let connectionID, let schema = persisted.schema, let name = persisted.name,
+                  let oid = persisted.functionOID else { return nil }
+            tab = DetailTab(id: UUID(), title: "\(schema).\(name)", icon: "function",
+                            kind: .function(connectionID: connectionID, schema: schema, functionName: name, oid: oid))
+        }
+
+        openTabs.append(tab)
+        return tab
+    }
+
+    /// Opens the tabs held back at restore because this connection was not up yet.
+    /// Called after every successful connect, so reaching the host later in the
+    /// session still brings them back.
+    private func openPendingTabs(for connectionID: UUID) async {
+        let ready = pendingTabs.filter { $0.connectionID == connectionID }
+        guard !ready.isEmpty else { return }
+        pendingTabs.removeAll { $0.connectionID == connectionID }
+
+        for persisted in ready { await restoreTab(persisted) }
+        // These arrive long after the user has moved on, so they never steal the
+        // foreground — unless there is no foreground to steal.
+        if activeDetailTabID == nil, let first = openTabs.first {
+            activateDetailTab(first)
+        }
+    }
+
+    // MARK: - Tab persistence
+
+    /// Re-arms itself after every change, because `withObservationTracking` fires
+    /// once. One closure covers the whole bar, which is what keeps a new tab kind
+    /// from needing a save call of its own.
+    private func trackTabChanges() {
+        withObservationTracking {
+            _ = openTabs
+            _ = activeDetailTabID
+            _ = queryTabs
+            _ = tableTabFilters
+        } onChange: { [weak self] in
+            // `onChange` runs before the mutation lands, so the state has to be read
+            // on a later turn — which the debounce provides anyway.
+            Task { @MainActor in
+                guard let self else { return }
+                self.trackTabChanges()
+                self.scheduleTabPersist()
+            }
+        }
+    }
+
+    private func scheduleTabPersist() {
+        guard hasRestoredTabs else { return }
+        tabPersistTask?.cancel()
+        tabPersistTask = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            SessionStore.shared.saveOpenTabs(persistedTabs())
+        }
+    }
+
+    /// Writes the tab bar out immediately. Called on termination, which a debounced
+    /// write would lose the last half-second of.
+    func persistOpenTabs() {
+        guard hasRestoredTabs else { return }
+        tabPersistTask?.cancel()
+        SessionStore.shared.saveOpenTabsSynchronously(persistedTabs())
+    }
+
+    /// The current bar in the shape it is saved in.
+    private func persistedTabs() -> [PersistedTab] {
+        let open: [PersistedTab] = openTabs.map { tab in
+            var entry: PersistedTab
+            switch tab.kind {
+            case .table(let connectionID, let schema, let name):
+                entry = PersistedTab(kind: .table)
+                entry.connectionID = connectionID
+                entry.schema = schema
+                entry.name = name
+                if let filter = tableTabFilters[tab.id] {
+                    entry.filterColumn = filter.column
+                    entry.filterValue = filter.value
+                }
+            case .activityMonitor(let connectionID):
+                entry = PersistedTab(kind: .activityMonitor)
+                entry.connectionID = connectionID
+            case .role(let connectionID, let roleName):
+                entry = PersistedTab(kind: .role)
+                entry.connectionID = connectionID
+                entry.name = roleName
+            case .queryEditor(let queryTabID):
+                let queryTab = queryTabs.first(where: { $0.id == queryTabID })
+                entry = PersistedTab(kind: .queryEditor)
+                entry.connectionID = queryTab?.connectionID
+                entry.title = queryTab?.title
+                entry.sql = queryTab?.sql
+                entry.sourceURL = queryTab?.sourceURL
+            case .enumType(let connectionID, let schema, let name):
+                entry = PersistedTab(kind: .enumType)
+                entry.connectionID = connectionID
+                entry.schema = schema
+                entry.name = name
+            case .sequence(let connectionID, let schema, let name):
+                entry = PersistedTab(kind: .sequence)
+                entry.connectionID = connectionID
+                entry.schema = schema
+                entry.name = name
+            case .function(let connectionID, let schema, let name, let oid):
+                entry = PersistedTab(kind: .function)
+                entry.connectionID = connectionID
+                entry.schema = schema
+                entry.name = name
+                entry.functionOID = oid
+            }
+            entry.isActive = tab.id == activeDetailTabID
+            return entry
+        }
+
+        // Tabs still waiting on their connection keep their place in the document but
+        // not their place in the bar — order among tabs that are not on screen is not
+        // worth threading through. Their active flag is dropped so a tab that has not
+        // been rebuilt cannot out-vote the one that is actually showing.
+        return open + pendingTabs.map { pending in
+            var entry = pending
+            entry.isActive = false
+            return entry
+        }
+    }
+
     func disconnect(_ connection: Connection) {
         let client = clients.removeValue(forKey: connection.id)
         let tunnel = tunnels.removeValue(forKey: connection.id)
@@ -308,8 +564,10 @@ final class AppState {
         columnCache.removeValue(forKey: connection.id)
         reconnectErrors.removeValue(forKey: connection.id)
         // Disconnecting is a decision about the next launch too — this connection
-        // was not left open, so it should not come back on its own.
+        // was not left open, so it should not come back on its own. Its tabs go with
+        // it, including any still waiting to be reopened.
         SessionStore.shared.markDisconnected(connection.id)
+        pendingTabs.removeAll { $0.connectionID == connection.id }
         if createTableTarget?.connectionID == connection.id {
             createTableTarget = nil
         }

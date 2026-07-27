@@ -16,6 +16,7 @@ struct TuskApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     appState.persistSelectedConnection()
+                    appState.persistOpenTabs()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .tuskActivateQueryTab).receive(on: RunLoop.main)) { note in
                     guard let tabID = note.userInfo?["tabID"] as? UUID,

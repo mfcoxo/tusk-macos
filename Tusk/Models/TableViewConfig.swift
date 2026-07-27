@@ -80,7 +80,10 @@ private func isDirectlyCastableType(_ dataType: String) -> Bool {
 
 /// Scalar mirror of `QueryCell` for link values. `QueryCell` is neither `Hashable`
 /// nor `Codable` and carries a `.bytes` case; links only ever target scalar columns.
-enum FilterValue: Hashable, Sendable {
+///
+/// `Codable` so that a link-filtered tab can be restored on the next launch still
+/// narrowed to the row it was following — see `PersistedTab`.
+enum FilterValue: Hashable, Sendable, Codable {
     case text(String)
     case integer(Int64)
     case double(Double)
