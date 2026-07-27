@@ -24,6 +24,10 @@ final class AppState {
     // MARK: - Detail tabs (one per open table or query editor)
     var openTabs: [DetailTab] = []
     var activeDetailTabID: UUID? = nil
+    /// The link filter currently narrowing a table tab, keyed by tab id. Held here
+    /// rather than in `DetailTab.Kind` so that it can change without changing the
+    /// tab's identity — which is what lets one tab per table be re-filtered in place.
+    var tableTabFilters: [UUID: LockedFilter] = [:]
 
     // MARK: - Query tabs (stores editor state; paired with a DetailTab)
     var queryTabs: [QueryTab] = []
@@ -333,13 +337,25 @@ final class AppState {
 
     // MARK: - Query tabs
 
-    func openOrActivateTableTab(connectionID: UUID, schema: String, tableName: String) {
+    /// Opens — or re-activates — the tab for `tableName`. There is exactly one tab per
+    /// table: following a link into a table that is already open re-filters that tab
+    /// rather than opening a second one.
+    ///
+    /// `lockedFilter` is applied verbatim, *including* nil — opening a table from the
+    /// sidebar means "show me this table", so it drops any filter a link left behind.
+    func openOrActivateTableTab(
+        connectionID: UUID,
+        schema: String,
+        tableName: String,
+        lockedFilter: LockedFilter? = nil
+    ) {
         if let existing = openTabs.first(where: {
             if case .table(let cid, let s, let n) = $0.kind {
                 return cid == connectionID && s == schema && n == tableName
             }
             return false
         }) {
+            tableTabFilters[existing.id] = lockedFilter
             activateDetailTab(existing)
             return
         }
@@ -349,8 +365,14 @@ final class AppState {
             icon: "tablecells",
             kind: .table(connectionID: connectionID, schema: schema, tableName: tableName)
         )
+        tableTabFilters[tab.id] = lockedFilter
         openTabs.append(tab)
         activateDetailTab(tab)
+    }
+
+    /// Drops the link filter on a table tab, widening it back out to the whole table.
+    func clearTableTabFilter(_ tabID: UUID) {
+        tableTabFilters[tabID] = nil
     }
 
     func openFileInEditor(url: URL) async {
@@ -654,6 +676,7 @@ final class AppState {
         if case .queryEditor(let qid) = tab.kind {
             queryTabs.removeAll { $0.id == qid }
         }
+        tableTabFilters[tabID] = nil
         openTabs.remove(at: idx)
         if activeDetailTabID == tabID {
             if !openTabs.isEmpty {

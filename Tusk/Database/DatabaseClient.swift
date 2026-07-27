@@ -593,6 +593,28 @@ actor DatabaseClient {
         return try await executeQuery(pgQuery, rowLimit: rowLimit)
     }
 
+    /// Executes `sql` with explicitly numbered placeholders (`$1`, `$2`, …) bound to
+    /// `values` in order, each with its natural PostgreSQL type rather than forced
+    /// through `text`. The data browser uses this to combine a link's locked filter
+    /// with the search filter, which needs two parameters in one statement.
+    ///
+    /// A bound value still has to type-check against the column it is compared with —
+    /// PostgresNIO binds a Swift `String` as the `text` OID, so a bare `"id" = $1`
+    /// fails on a uuid column. Build comparisons with `linkComparisonSQL`, which
+    /// emits the cast that makes them match.
+    func query(_ sql: String, binding values: [FilterValue], rowLimit: Int? = nil) async throws -> QueryResult {
+        var binds = PostgresBindings(capacity: values.count)
+        for value in values {
+            switch value {
+            case .text(let s):    binds.append(s)
+            case .integer(let i): binds.append(i)
+            case .double(let d):  binds.append(d)
+            case .bool(let b):    binds.append(b)
+            }
+        }
+        return try await executeQuery(PostgresQuery(unsafeSQL: sql, binds: binds), rowLimit: rowLimit)
+    }
+
     private func executeQuery(_ pgQuery: PostgresQuery, rowLimit: Int? = nil) async throws -> QueryResult {
         guard let conn = box?.connection else { throw TuskError.notConnected }
 

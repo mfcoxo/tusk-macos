@@ -1,13 +1,18 @@
 import SwiftUI
 
-/// Per-table column configuration: order, visibility, pinning, and derived columns.
-/// Edits write straight through the binding and commit on change, so the grid behind
-/// the sheet updates live.
+/// Per-table column configuration: order, visibility, pinning, links, and derived
+/// columns. Edits write straight through the binding and commit on change, so the
+/// grid behind the sheet updates live.
 struct ColumnConfigSheet: View {
     let columns: [QueryColumn]
     let connectionID: UUID?
     let schemaName: String
     let tableName: String
+    /// Foreign keys declared *on* this table — forward links to a parent row.
+    let foreignKeys: [ForeignKeyInfo]
+    /// Foreign keys elsewhere pointing *at* this table — reverse links to the rows
+    /// that reference this one.
+    let incomingReferences: [IncomingReference]
     @Binding var config: TableViewConfig
     let onCommit: () -> Void
 
@@ -15,6 +20,13 @@ struct ColumnConfigSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedColumn: String? = nil
+
+    // Link target, chosen schema → table → column. Split into three pickers because
+    // one flat list of every table in the database is both unusable and slow to build.
+    @State private var linkSchema: String? = nil
+    @State private var linkTable: String? = nil
+    @State private var targetColumns: [ColumnInfo] = []
+    @State private var isLoadingTargetColumns = false
 
     /// Working copy of the selected derived column's expression, applied on ↵.
     @State private var editingExpression = ""
@@ -29,6 +41,24 @@ struct ColumnConfigSheet: View {
     @State private var discoverError: String? = nil
 
     private var orderedNames: [String] { config.orderedNames(for: columns) }
+
+    private var allTables: [TableInfo] {
+        guard let connectionID else { return [] }
+        return appState.schemaTables[connectionID] ?? []
+    }
+
+    private var availableSchemas: [String] {
+        Array(Set(allTables.map(\.schema))).sorted {
+            if $0 == "public" { return true }
+            if $1 == "public" { return false }
+            return $0 < $1
+        }
+    }
+
+    private var tablesInLinkSchema: [TableInfo] {
+        guard let linkSchema else { return [] }
+        return allTables.filter { $0.schema == linkSchema }.sorted { $0.name < $1.name }
+    }
 
     /// Columns holding JSON, which are the ones worth sampling for keys.
     private var jsonColumns: [QueryColumn] {
@@ -62,6 +92,7 @@ struct ColumnConfigSheet: View {
         }
         .frame(width: 720, height: 500)
         .onAppear { selectedColumn = selectedColumn ?? orderedNames.first }
+        .task(id: selectedColumn) { await seedLinkPickers() }
     }
 
     // MARK: - Header
@@ -137,6 +168,11 @@ struct ColumnConfigSheet: View {
 
             Spacer(minLength: 4)
 
+            if linkCount(for: name) > 0 {
+                Image(systemName: "link")
+                    .font(.caption2)
+                    .foregroundStyle(.tint)
+            }
             if config.pinned.contains(name) {
                 Image(systemName: "pin.fill")
                     .font(.caption2)
@@ -191,6 +227,8 @@ struct ColumnConfigSheet: View {
                     }
                     .toggleStyle(.checkbox)
 
+                    Divider()
+                    linkEditor(for: name)
                     Spacer(minLength: 0)
                 }
                 .padding(16)
@@ -201,6 +239,174 @@ struct ColumnConfigSheet: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    // MARK: - Links
+
+    /// Links the schema already implies for a column, in both directions.
+    private func inferredLinks(for name: String) -> [InferredLink] {
+        foreignKeys.filter { $0.fromColumn == name }
+            .map { InferredLink(link: ColumnLink($0), isReverse: false) }
+        + incomingReferences.filter { $0.toColumn == name }
+            .map { InferredLink(link: ColumnLink($0), isReverse: true) }
+    }
+
+    private func linkCount(for name: String) -> Int {
+        config.links[name] != nil ? 1 : inferredLinks(for: name).count
+    }
+
+    @ViewBuilder
+    private func linkEditor(for name: String) -> some View {
+        let configured = config.links[name]
+        let inferred = inferredLinks(for: name)
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Links")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            if inferred.isEmpty && configured == nil {
+                Text("No foreign key involves this column. Pick a target below to make it clickable.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            ForEach(inferred) { entry in
+                HStack(spacing: 6) {
+                    Image(systemName: entry.isReverse ? "arrow.turn.down.left" : "arrow.turn.up.right")
+                        .font(.caption2)
+                    Text(entry.link.qualifiedTarget)
+                        .font(.system(.callout, design: .monospaced))
+                    Text(entry.isReverse ? "rows referencing this" : "the row this points at")
+                        .font(.caption)
+                }
+                .foregroundStyle(configured == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+            }
+
+            if configured != nil, !inferred.isEmpty {
+                Text("Overridden by the target below.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
+            Text(configured == nil ? "Add a link" : "Custom link")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Text("Schema").font(.caption).foregroundStyle(.secondary)
+                    Picker("", selection: $linkSchema) {
+                        Text("—").tag(nil as String?)
+                        ForEach(availableSchemas, id: \.self) { schema in
+                            Text(schema).tag(schema as String?)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 240)
+                    .onChange(of: linkSchema) { _, _ in
+                        linkTable = nil
+                        targetColumns = []
+                    }
+                }
+                GridRow {
+                    Text("Table").font(.caption).foregroundStyle(.secondary)
+                    Picker("", selection: $linkTable) {
+                        Text("—").tag(nil as String?)
+                        ForEach(tablesInLinkSchema) { table in
+                            Text(table.name).tag(table.name as String?)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 240)
+                    .disabled(linkSchema == nil)
+                    .onChange(of: linkTable) { _, newValue in
+                        guard let schema = linkSchema, let table = newValue else {
+                            targetColumns = []
+                            return
+                        }
+                        Task { await loadTargetColumns(schema: schema, table: table) }
+                    }
+                }
+                GridRow {
+                    Text("Column").font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Picker("", selection: targetColumnBinding(for: name)) {
+                            Text("—").tag(nil as String?)
+                            ForEach(targetColumns, id: \.name) { column in
+                                Text(column.name).tag(column.name as String?)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 240)
+                        .disabled(linkTable == nil || isLoadingTargetColumns)
+                        if isLoadingTargetColumns {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            Text("Match this column's value against the target column. For one-to-many, point at the *other* table's foreign key — e.g. from `id` to `order_items.order_id`.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if configured != nil {
+                Button("Clear Custom Link") {
+                    config.links.removeValue(forKey: name)
+                    linkSchema = nil
+                    linkTable = nil
+                    targetColumns = []
+                    onCommit()
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    /// Writing a column is what actually creates the link — schema and table alone
+    /// are an incomplete target.
+    private func targetColumnBinding(for name: String) -> Binding<String?> {
+        Binding(
+            get: { config.links[name]?.toColumn },
+            set: { column in
+                guard let schema = linkSchema, let table = linkTable, let column else {
+                    config.links.removeValue(forKey: name)
+                    onCommit()
+                    return
+                }
+                config.links[name] = ColumnLink(toSchema: schema, toTable: table, toColumn: column)
+                onCommit()
+            }
+        )
+    }
+
+    /// Points the pickers at the selected column's existing custom link, if any.
+    private func seedLinkPickers() async {
+        guard let name = selectedColumn, let existing = config.links[name] else {
+            linkSchema = nil
+            linkTable = nil
+            targetColumns = []
+            return
+        }
+        linkSchema = existing.toSchema
+        linkTable = existing.toTable
+        await loadTargetColumns(schema: existing.toSchema, table: existing.toTable)
+    }
+
+    private func loadTargetColumns(schema: String, table: String) async {
+        guard let connectionID, let client = appState.clients[connectionID] else { return }
+        isLoadingTargetColumns = true
+        defer { isLoadingTargetColumns = false }
+        targetColumns = (try? await appState.cachedColumns(
+            connectionID: connectionID, schema: schema, table: table, using: client
+        )) ?? []
     }
 
     // MARK: - Derived columns
@@ -239,6 +445,7 @@ struct ColumnConfigSheet: View {
                 config.hidden.remove(derived.label)
                 config.pinned.remove(derived.label)
                 config.widths.removeValue(forKey: derived.label)
+                config.links.removeValue(forKey: derived.label)
                 config.order.removeAll { $0 == derived.label }
                 selectedColumn = nil
                 onCommit()
@@ -253,7 +460,7 @@ struct ColumnConfigSheet: View {
                 Text("New Derived Column")
                     .font(.title3)
                     .fontWeight(.semibold)
-                Text("A SQL expression evaluated against this table and shown as an extra column. Once added it behaves like any other column — reorder, hide, or pin it.")
+                Text("A SQL expression evaluated against this table and shown as an extra column. Once added it behaves like any other column — reorder, hide, pin, or link it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

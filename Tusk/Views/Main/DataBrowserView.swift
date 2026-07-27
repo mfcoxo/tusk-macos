@@ -35,6 +35,19 @@ struct DataBrowserView: View {
     var isView: Bool = false
     var isReadOnly: Bool = false
     var columns: [ColumnInfo] = []
+    /// Declared foreign keys on this table — each one turns its source column into a
+    /// link, with no configuration needed.
+    var foreignKeys: [ForeignKeyInfo] = []
+    /// Foreign keys elsewhere pointing at this table, which give the reverse
+    /// one-to-many links (`id` → `child.parent_id`).
+    var incomingReferences: [IncomingReference] = []
+    /// Set while a followed link is narrowing this tab: constrains every query to the
+    /// matching rows, and shows as a removable chip in the toolbar.
+    var lockedFilter: LockedFilter? = nil
+    /// Drops that constraint, widening the view back out to the whole table. Owned by
+    /// `AppState` so a later link can replace the filter in this same tab.
+    var onClearLockedFilter: () -> Void = {}
+    var onOpenLink: ((ColumnLink, FilterValue) -> Void)? = nil
     @Bindable var state: DataBrowserState
 
     private var configKey: String {
@@ -83,6 +96,9 @@ struct DataBrowserView: View {
                             result: result,
                             configKey: configKey,
                             connectionID: connectionID,
+                            foreignKeys: foreignKeys,
+                            incomingReferences: incomingReferences,
+                            onOpenLink: onOpenLink,
                             derivedLabels: Set(state.appliedDerived.map(\.label)),
                             configRequestID: configRequestID,
                             onConfigChanged: { newConfig in
@@ -128,7 +144,11 @@ struct DataBrowserView: View {
                 Color(nsColor: .textBackgroundColor)
             }
         }
-        .task {
+        // Keyed on the column count so this re-runs once schema metadata lands. With a
+        // locked filter the first query needs the target column's type to cast its
+        // bound parameter, so it must not fire before `columns` is populated.
+        .task(id: columns.count) {
+            guard lockedFilter == nil || !columns.isEmpty else { return }
             // Pick up derived columns added while this tab was in the background.
             let derived = TableConfigStore.shared.config(for: configKey).derived
             if state.result == nil || state.appliedDerived != derived {
@@ -136,6 +156,7 @@ struct DataBrowserView: View {
                 triggerLoad()
             }
             if state.estimatedRowCount == nil { await loadEstimatedRowCount() }
+            if state.filteredRowCount == nil && hasActiveConstraints { triggerFilteredCount() }
         }
         .onChange(of: schemaName + "." + tableName) { _, _ in
             state.offset = 0
@@ -146,6 +167,15 @@ struct DataBrowserView: View {
             sortAscending = true
             triggerLoad()
             Task { await loadEstimatedRowCount() }
+        }
+        // One tab per table means the filter now changes under a live view — a link
+        // followed into an already-open table, or the chip being dismissed. Neither
+        // replaces the view, so the reload has to be driven from here.
+        .onChange(of: lockedFilter) { _, _ in
+            state.offset = 0
+            state.filteredRowCount = nil
+            triggerLoad()
+            if hasActiveConstraints { triggerFilteredCount() }
         }
     }
 
@@ -177,7 +207,11 @@ struct DataBrowserView: View {
             } label: {
                 Image(systemName: "slider.horizontal.3")
             }
-            .help("Configure columns — show, hide, reorder, and derive columns")
+            .help("Configure columns and links — show, hide, reorder, and link columns to other tables")
+
+            if let locked = lockedFilter {
+                lockedFilterChip(locked)
+            }
 
             rowCountView
 
@@ -356,11 +390,41 @@ struct DataBrowserView: View {
 
     // MARK: - Row count view (#200)
 
+    /// Shows which link opened this tab, and lets the constraint be dropped to widen
+    /// out to the whole table without closing the tab.
+    private func lockedFilterChip(_ locked: LockedFilter) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "link")
+                .font(.caption2)
+                .foregroundStyle(.tint)
+            Text("\(locked.column) = \(locked.value.display)")
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button {
+                // The reload is driven by .onChange(of: lockedFilter) once AppState
+                // drops it, so this only has to ask.
+                onClearLockedFilter()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .help("Show all rows")
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.accentColor.opacity(0.15), in: Capsule())
+        // No width cap: a flexible frame competes with the toolbar's Spacer for the
+        // slack, so the capsule ends up centred in a box far wider than itself, with
+        // dead space on both sides. The label truncates under pressure instead.
+    }
+
     @ViewBuilder
     private var rowCountView: some View {
         if let total = state.estimatedRowCount {
             Group {
-                if !state.filterText.isEmpty {
+                if hasActiveConstraints {
                     if state.isLoadingFilteredCount {
                         HStack(spacing: 4) {
                             ProgressView().controlSize(.mini)
@@ -416,19 +480,48 @@ struct DataBrowserView: View {
         return (["*"] + extras).joined(separator: ", ")
     }
 
-    /// The `column::text ILIKE` target for the search box. PostgreSQL cannot
-    /// reference an output alias in WHERE, so a derived column has to be filtered
-    /// through its expression rather than its name.
-    private func filterTarget() -> String {
-        guard let column = state.filterColumn else {
-            // No column selected means search the whole row, via the table's own
-            // row-to-text cast — which already covers the underlying JSON.
-            return quoteIdentifier(tableName)
+    /// True when anything narrows the result — a link's locked filter, the search
+    /// box, or both. Decides whether an exact count is worth running.
+    private var hasActiveConstraints: Bool {
+        lockedFilter != nil || !state.filterText.isEmpty
+    }
+
+    /// WHERE clause shared by the row load and the exact count, together with the
+    /// values it binds. Placeholders are numbered in the order the values come back.
+    private func whereClause() -> (sql: String, values: [FilterValue]) {
+        var conditions: [String] = []
+        var values: [FilterValue] = []
+
+        if let locked = lockedFilter {
+            // Cast the parameter to the target column's type so the comparison
+            // type-checks while the column itself stays bare and indexable.
+            let dataType = columns.first(where: { $0.name == locked.column })?.dataType
+            let comparison = linkComparisonSQL(targetColumn: locked.column, dataType: dataType)
+            values.append(locked.value)
+            conditions.append("\(comparison.lhs) = $\(values.count)\(comparison.parameterCast)")
         }
-        if let derived = state.appliedDerived.first(where: { $0.label == column }) {
-            return "(\(derived.expression))"
+
+        if !state.filterText.isEmpty {
+            let target: String
+            if let column = state.filterColumn {
+                // PostgreSQL cannot reference an output alias in WHERE, so a derived
+                // column has to be filtered through its expression, not its name.
+                if let derived = state.appliedDerived.first(where: { $0.label == column }) {
+                    target = "(\(derived.expression))"
+                } else {
+                    target = quoteIdentifier(column)
+                }
+            } else {
+                // No column selected means search the whole row, via the table's own
+                // row-to-text cast — which already covers the underlying JSON.
+                target = quoteIdentifier(tableName)
+            }
+            values.append(.text("%\(state.filterText)%"))
+            conditions.append("\(target)::text ILIKE $\(values.count)")
         }
-        return quoteIdentifier(column)
+
+        guard !conditions.isEmpty else { return ("", []) }
+        return (" WHERE " + conditions.joined(separator: " AND "), values)
     }
 
     private func load() async {
@@ -438,27 +531,16 @@ struct DataBrowserView: View {
         // Only clear isLoading when this task was not superseded by a newer one.
         defer { if !Task.isCancelled { state.isLoading = false } }
 
-        let baseSQL = "SELECT \(selectList) FROM \(qualifiedName)"
-        var orderAndPage = ""
+        let (whereSQL, values) = whereClause()
+        var sql = "SELECT \(selectList) FROM \(qualifiedName)\(whereSQL)"
         if let col = sortColumn {
-            orderAndPage += " ORDER BY \(quoteIdentifier(col)) \(sortAscending ? "ASC" : "DESC")"
+            sql += " ORDER BY \(quoteIdentifier(col)) \(sortAscending ? "ASC" : "DESC")"
         }
-        orderAndPage += " LIMIT \(effectivePageSize) OFFSET \(state.offset)"
+        sql += " LIMIT \(effectivePageSize) OFFSET \(state.offset)"
 
         do {
-            let queryResult: QueryResult
-            if !state.filterText.isEmpty {
-                // Use a parameterized query so PostgreSQL can cache the plan (#216)
-                let filterValue = "%\(state.filterText)%"
-                let whereClause = " WHERE \(filterTarget())::text ILIKE "
-                queryResult = try await client.queryParameterized(
-                    prefix: baseSQL + whereClause,
-                    filterParam: filterValue,
-                    suffix: orderAndPage
-                )
-            } else {
-                queryResult = try await client.query(baseSQL + orderAndPage)
-            }
+            // Always parameterized so PostgreSQL can cache the plan across values (#216)
+            let queryResult = try await client.query(sql, binding: values)
             guard !Task.isCancelled else { return }
             state.result = queryResult
         } catch is CancellationError {
@@ -494,14 +576,14 @@ struct DataBrowserView: View {
     }
 
     private func loadFilteredCount() async {
-        guard !Task.isCancelled, !state.filterText.isEmpty else {
+        guard !Task.isCancelled, hasActiveConstraints else {
             state.isLoadingFilteredCount = false
             return
         }
         defer { if !Task.isCancelled { state.isLoadingFilteredCount = false } }
-        let filterValue = "%\(state.filterText)%"
-        let wherePrefix = "SELECT COUNT(*) FROM \(qualifiedName) WHERE \(filterTarget())::text ILIKE "
-        guard let result = try? await client.queryParameterized(prefix: wherePrefix, filterParam: filterValue, suffix: ""),
+        let (whereSQL, values) = whereClause()
+        let sql = "SELECT COUNT(*) FROM \(qualifiedName)\(whereSQL)"
+        guard let result = try? await client.query(sql, binding: values),
               let row = result.rows.first,
               case .integer(let count) = row.first,
               !Task.isCancelled else { return }
