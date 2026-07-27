@@ -1,10 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// An NSTextView-backed editor with live SQL syntax highlighting.
-struct SQLTextEditor: NSViewRepresentable {
+/// An NSTextView-backed editor with live syntax highlighting, driven by `syntax`.
+struct CodeTextEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var selectedRange: NSRange
+    var syntax: CodeSyntax = .sql
     var fontSize: Double = Double(NSFont.systemFontSize)
     var isEditable: Bool = true
     var focusRequestID: UUID?
@@ -14,6 +15,7 @@ struct SQLTextEditor: NSViewRepresentable {
     init(
         text: Binding<String>,
         selectedRange: Binding<NSRange> = .constant(NSRange()),
+        syntax: CodeSyntax = .sql,
         fontSize: Double = Double(NSFont.systemFontSize),
         isEditable: Bool = true,
         focusRequestID: UUID? = nil,
@@ -21,6 +23,7 @@ struct SQLTextEditor: NSViewRepresentable {
     ) {
         _text = text
         _selectedRange = selectedRange
+        self.syntax = syntax
         self.fontSize = fontSize
         self.isEditable = isEditable
         self.focusRequestID = focusRequestID
@@ -57,7 +60,7 @@ struct SQLTextEditor: NSViewRepresentable {
         if !text.isEmpty, let storage = textView.textStorage {
             storage.delegate = context.coordinator
             textView.string = text
-            SQLHighlighter.highlight(storage, font: editorFont)
+            syntax.highlight(storage, font: editorFont)
         } else {
             textView.textStorage?.delegate = context.coordinator
         }
@@ -74,14 +77,14 @@ struct SQLTextEditor: NSViewRepresentable {
         // Re-apply font if it changed (e.g. user adjusted content font size setting)
         if textView.font != editorFont, let storage = textView.textStorage {
             textView.font = editorFont
-            SQLHighlighter.highlight(storage, font: editorFont)
+            syntax.highlight(storage, font: editorFont)
             textView.typingAttributes = baseTypingAttributes
         }
         // Only update text when it changed externally (e.g. tab switch)
         guard textView.string != text, let storage = textView.textStorage else { return }
         let sel = textView.selectedRange()
         textView.string = text
-        SQLHighlighter.highlight(storage, font: editorFont)
+        syntax.highlight(storage, font: editorFont)
         textView.typingAttributes = baseTypingAttributes
         let safeLocation = min(sel.location, (text as NSString).length)
         textView.setSelectedRange(NSRange(location: safeLocation, length: 0))
@@ -93,10 +96,10 @@ struct SQLTextEditor: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
-        var parent: SQLTextEditor
+        var parent: CodeTextEditor
         private var handledFocusRequestID: UUID?
 
-        init(_ parent: SQLTextEditor) { self.parent = parent }
+        init(_ parent: CodeTextEditor) { self.parent = parent }
 
         func focusIfNeeded(_ textView: NSTextView) {
             guard let requestID = parent.focusRequestID,
@@ -126,7 +129,7 @@ struct SQLTextEditor: NSViewRepresentable {
             // Only re-highlight when actual characters changed, not attribute-only updates
             // (attribute-only updates come from the highlighter itself — guard prevents re-entry).
             guard editedMask.contains(.editedCharacters) else { return }
-            SQLHighlighter.highlightEdited(textStorage, editedRange: editedRange, font: parent.editorFont)
+            parent.syntax.highlightEdited(textStorage, editedRange: editedRange, font: parent.editorFont)
         }
 
         // MARK: - NSTextViewDelegate

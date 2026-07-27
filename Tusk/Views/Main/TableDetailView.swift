@@ -689,7 +689,7 @@ private struct DDLTab: View {
                 .padding(.vertical, 6)
                 .background(.bar)
                 Divider()
-                SQLTextEditor(text: .constant(ddlText), fontSize: fontSize, isEditable: false)
+                CodeTextEditor(text: .constant(ddlText), fontSize: fontSize, isEditable: false)
             }
         }
     }

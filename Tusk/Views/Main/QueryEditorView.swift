@@ -138,7 +138,7 @@ struct QueryEditorView: View {
             Divider()
 
             ZStack(alignment: .topLeading) {
-                SQLTextEditor(
+                CodeTextEditor(
                     text: $sql,
                     selectedRange: $selectedRange,
                     fontSize: contentFontSize,
