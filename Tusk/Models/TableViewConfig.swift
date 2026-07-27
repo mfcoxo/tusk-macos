@@ -5,14 +5,28 @@ import Foundation
 /// Where a column's value points. A column with a link renders as a clickable cell
 /// that opens the target table, filtered to the matching row(s), in a new tab.
 struct ColumnLink: Codable, Hashable, Sendable {
-    var toSchema: String
+    /// Target schema, or nil for "whichever schema the table holding this link lives in".
+    ///
+    /// Relative is what lets a link survive being shared across schemas and
+    /// connections: a config written against `staging.orders` and applied to
+    /// `public.orders` has to open `public.customers`, not
+    /// `staging.customers`. An absolute schema stays available for the genuine
+    /// cross-schema case — a lookup table every schema shares, say `public.countries`.
+    var toSchema: String?
     var toTable: String
     var toColumn: String
 
     /// The target rendered for a WHERE clause.
     var targetSQL: String { quoteIdentifier(toColumn) }
 
-    var qualifiedTarget: String { "\(toSchema).\(toTable).\(toColumn)" }
+    /// The schema this link actually opens, given the table it is defined on. A
+    /// relative link has no meaning without that context, so every consumer has to
+    /// resolve rather than read `toSchema` directly.
+    func resolvedSchema(sourceSchema: String) -> String { toSchema ?? sourceSchema }
+
+    var qualifiedTarget: String {
+        "\(toSchema ?? "(same schema)").\(toTable).\(toColumn)"
+    }
 }
 
 extension ColumnLink {
@@ -184,10 +198,15 @@ struct TableViewConfig: Codable, Sendable, Equatable {
     /// Expression columns appended to the SELECT list. Unlike every other field here
     /// these change the query, not just its presentation.
     var derived: [DerivedColumn] = []
+    /// When true, this config also applies to all tables with the same name in other schemas within this connection.
+    var applyToAllSchemasWithSameName: Bool = false
+    /// When true, this config also applies to all tables with the same name across all connections.
+    var applyToAllConnectionsWithSameName: Bool = false
 
     var isEmpty: Bool {
         order.isEmpty && hidden.isEmpty && pinned.isEmpty
             && widths.isEmpty && links.isEmpty && derived.isEmpty
+            && !applyToAllSchemasWithSameName && !applyToAllConnectionsWithSameName
     }
 
     init() {}
@@ -203,6 +222,28 @@ struct TableViewConfig: Codable, Sendable, Equatable {
         widths = try c.decodeIfPresent([String: Double].self,     forKey: .widths) ?? [:]
         links  = try c.decodeIfPresent([String: ColumnLink].self, forKey: .links)  ?? [:]
         derived = try c.decodeIfPresent([DerivedColumn].self,     forKey: .derived) ?? []
+        applyToAllSchemasWithSameName = try c.decodeIfPresent(Bool.self, forKey: .applyToAllSchemasWithSameName) ?? false
+        applyToAllConnectionsWithSameName = try c.decodeIfPresent(Bool.self, forKey: .applyToAllConnectionsWithSameName) ?? false
+    }
+
+    /// A copy safe to reuse under another schema or connection.
+    ///
+    /// Any link aimed at the defining table's own schema is rewritten to relative, so
+    /// it re-resolves wherever the config lands — without this, sharing a config
+    /// pins every link to the schema it happened to be written in. Links aimed at a
+    /// genuinely different schema stay absolute, since that is the one case where the
+    /// schema name is the point. The share flags are cleared: the copy *is* the
+    /// shared record, and re-sharing from it would be circular.
+    func sharedCopy(sourceSchema: String) -> TableViewConfig {
+        var copy = self
+        copy.applyToAllSchemasWithSameName = false
+        copy.applyToAllConnectionsWithSameName = false
+        copy.links = links.mapValues { link in
+            var link = link
+            if link.toSchema == sourceSchema { link.toSchema = nil }
+            return link
+        }
+        return copy
     }
 
     /// Column names in display order, hidden ones included — the config sheet lists

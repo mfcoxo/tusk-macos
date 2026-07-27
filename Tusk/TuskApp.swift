@@ -36,6 +36,8 @@ struct TuskApp: App {
             SettingsView()
                 .environment(appState)
         }
+        // The view sizes itself to the tab that is showing; the window follows it.
+        .windowResizability(.contentSize)
 
         Window("About Tusk", id: "about") {
             AboutView()

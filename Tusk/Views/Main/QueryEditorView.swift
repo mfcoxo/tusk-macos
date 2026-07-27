@@ -1095,6 +1095,13 @@ struct ResultsGrid: View {
     private func persistConfig() {
         guard let configKey else { return }
         TableConfigStore.shared.save(config, for: configKey)
+
+        if config.applyToAllSchemasWithSameName, let connectionID {
+            var nameOnlyConfig = config
+            nameOnlyConfig.applyToAllSchemasWithSameName = false
+            TableConfigStore.shared.saveNameOnly(nameOnlyConfig, connectionID: connectionID, table: tableName)
+        }
+
         onConfigChanged?(config)
     }
 

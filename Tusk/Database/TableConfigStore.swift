@@ -30,15 +30,43 @@ final class TableConfigStore: @unchecked Sendable {
         "\(connectionID.uuidString)\u{0}\(schema)\u{0}\(table)"
     }
 
+    /// Identifies a name-only config that applies to all schemas with this table name within a connection.
+    static func nameOnlyKey(connectionID: UUID, table: String) -> String {
+        "\(connectionID.uuidString)\u{0}__all__\u{0}\(table)"
+    }
+
+    /// Identifies a name-only config that applies to all connections with this table name.
+    /// Uses a sentinel UUID (all zeros) to represent "global".
+    static func globalNameOnlyKey(table: String) -> String {
+        "00000000-0000-0000-0000-000000000000\u{0}__all__\u{0}\(table)"
+    }
+
     // MARK: - Read / write
 
     func config(for key: String) -> TableViewConfig {
         lock.lock()
         defer { lock.unlock() }
         let loaded = loadedCacheLocked()
+
+        // Full-path config takes highest priority
         if let existing = loaded[key] {
             return existing
         }
+
+        // If no full-path config, check per-connection name-only config
+        if let parts = parseKey(key) {
+            let nameOnlyKey = Self.nameOnlyKey(connectionID: parts.connectionID, table: parts.table)
+            if let nameOnlyConfig = loaded[nameOnlyKey] {
+                return nameOnlyConfig
+            }
+
+            // If no per-connection config, check global name-only config (across all connections)
+            let globalKey = Self.globalNameOnlyKey(table: parts.table)
+            if let globalConfig = loaded[globalKey] {
+                return globalConfig
+            }
+        }
+
         // First time this table has been opened since the feature shipped — inherit
         // whatever widths and pins the user had under the old per-setting keys.
         let migrated = Self.migratedLegacyConfig(for: key)
@@ -61,7 +89,47 @@ final class TableConfigStore: @unchecked Sendable {
         persistLocked()
     }
 
+    func saveNameOnly(_ config: TableViewConfig, connectionID: UUID, table: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        _ = loadedCacheLocked()
+        let nameOnlyKey = Self.nameOnlyKey(connectionID: connectionID, table: table)
+        if config.isEmpty {
+            cache?.removeValue(forKey: nameOnlyKey)
+        } else {
+            cache?[nameOnlyKey] = config
+        }
+        persistLocked()
+    }
+
+    func saveGlobalNameOnly(_ config: TableViewConfig, table: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        _ = loadedCacheLocked()
+        let globalKey = Self.globalNameOnlyKey(table: table)
+        if config.isEmpty {
+            cache?.removeValue(forKey: globalKey)
+        } else {
+            cache?[globalKey] = config
+        }
+        persistLocked()
+    }
+
     // MARK: - Private
+
+    /// Parses a key into its components: connectionID, schema, table.
+    private struct KeyParts: Sendable {
+        let connectionID: UUID
+        let table: String
+    }
+
+    private func parseKey(_ key: String) -> KeyParts? {
+        let parts = key.split(separator: "\u{0}", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3,
+              let connectionID = UUID(uuidString: parts[0])
+        else { return nil }
+        return KeyParts(connectionID: connectionID, table: parts[2])
+    }
 
     /// Reads the document from disk on first use. Must be called with `lock` held.
     private func loadedCacheLocked() -> [String: TableViewConfig] {
