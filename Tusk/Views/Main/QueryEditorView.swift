@@ -1163,6 +1163,7 @@ struct ResultsGrid: View {
         .sheet(isPresented: Binding(get: { editingRowIndex != nil }, set: { if !$0 { clearEditing() } })) {
             EditCellSheet(
                 columnName: editingColName,
+                columnDataType: editingColDataType,
                 text: $editingText,
                 isNull: $editingIsNull,
                 isSaving: isSavingEdit,
@@ -1465,6 +1466,11 @@ struct ResultsGrid: View {
 
     // MARK: - Edit helpers
 
+    private var editingColDataType: String {
+        guard let c = editingColIndex, c < result.columns.count else { return "" }
+        return result.columns[c].dataType
+    }
+
     private var editingColName: String {
         guard let c = editingColIndex, c < result.columns.count else { return "" }
         return result.columns[c].name
@@ -1661,6 +1667,7 @@ struct ResultsGrid: View {
 
 private struct EditCellSheet: View {
     let columnName: String
+    let columnDataType: String
     @Binding var text: String
     @Binding var isNull: Bool
     let isSaving: Bool
@@ -1668,33 +1675,84 @@ private struct EditCellSheet: View {
     let onSave: () async -> Void
     let onCancel: () -> Void
 
+    @AppStorage("tusk.content.fontSize") private var contentFontSize = 13.0
+
+    private var isJSON: Bool { isJSONDataType(columnDataType) }
+
+    /// Only surfaced for JSON columns — everything else is free-form text.
+    private var jsonError: String? {
+        guard isJSON, !isNull else { return nil }
+        return JSONFormatter.validationError(text)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("Edit \"\(columnName)\"")
                     .font(.headline)
+                if isJSON {
+                    Text(columnDataType)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
+                }
                 Spacer()
+                if isJSON && !isNull {
+                    Button("Format") {
+                        if let pretty = JSONFormatter.pretty(text) { text = pretty }
+                    }
+                    .disabled(jsonError != nil)
+                    .help("Re-indent the JSON")
+                }
                 Button("Cancel") { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") { Task { await onSave() } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isSaving)
+                    .disabled(isSaving || jsonError != nil)
             }
             .padding()
 
             Divider()
 
-            Form {
-                Section {
-                    Toggle("Set to NULL", isOn: $isNull)
-                    if !isNull {
-                        TextField("Value", text: $text, axis: .vertical)
-                            .lineLimit(5...10)
-                            .font(.system(.body, design: .monospaced))
+            if isJSON {
+                Toggle("Set to NULL", isOn: $isNull)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                if !isNull {
+                    Divider()
+                    CodeTextEditor(text: $text, syntax: .json, fontSize: contentFontSize)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                Form {
+                    Section {
+                        Toggle("Set to NULL", isOn: $isNull)
+                        if !isNull {
+                            TextField("Value", text: $text, axis: .vertical)
+                                .lineLimit(5...10)
+                                .font(.system(.body, design: .monospaced))
+                        }
                     }
                 }
+                .formStyle(.grouped)
             }
-            .formStyle(.grouped)
+
+            if let jsonError {
+                Divider()
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(jsonError)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+            }
 
             if let err = error {
                 Divider()
@@ -1718,7 +1776,24 @@ private struct EditCellSheet: View {
                 .padding()
             }
         }
-        .frame(width: 380)
+        // A JSON document is the one value worth giving real room to, so the sheet
+        // opens large and stays resizable rather than forcing every line to wrap at a
+        // fixed 660pt. The plain-text form keeps its narrow fixed width — it has
+        // nothing to fill the space with, and neither does a JSON cell set to NULL.
+        .frame(
+            minWidth:    isJSON ? 640 : 380,
+            idealWidth:  isJSON ? 980 : 380,
+            maxWidth:    isJSON ? .infinity : 380,
+            minHeight:   isJSON && !isNull ? 480 : nil,
+            idealHeight: isJSON && !isNull ? 760 : nil,
+            maxHeight:   isJSON && !isNull ? .infinity : nil
+        )
+        // Postgres hands JSON back as one long line, which is the thing that makes it
+        // painful to edit. Indent it on open; Cancel still discards everything.
+        .task {
+            guard isJSON, !isNull, let pretty = JSONFormatter.pretty(text) else { return }
+            text = pretty
+        }
     }
 }
 
@@ -1738,7 +1813,7 @@ struct CellDetailView: View {
     @State private var cachedPrettyJSON: String? = nil
 
     private var parsedJSON: JSONValue? {
-        guard columnDataType == "json" || columnDataType == "jsonb" else { return nil }
+        guard isJSONDataType(columnDataType) else { return nil }
         return parseJSONValue(value)
     }
 
@@ -1780,30 +1855,50 @@ struct CellDetailView: View {
 
             if let j = json, showTree {
                 JSONTreeView(value: j)
+            } else if json != nil {
+                // Raw JSON gets the same highlighting as the editor — read-only.
+                CodeTextEditor(
+                    text: .constant(cachedPrettyJSON ?? value),
+                    syntax: .json,
+                    isEditable: false
+                )
+                .background(Color(nsColor: .textBackgroundColor))
             } else {
-                let displayText = json != nil ? (cachedPrettyJSON ?? value) : value
-                ScrollView([.horizontal, .vertical]) {
-                    if displayText.isEmpty {
-                        Text("''")
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                            .italic()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                    } else {
-                        Text(displayText)
-                            .font(.system(.body, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
+                // Same viewport pinning as the tree — see JSONTreeView.
+                GeometryReader { geo in
+                    ScrollView([.horizontal, .vertical]) {
+                        Group {
+                            if value.isEmpty {
+                                Text("''")
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                    .italic()
+                            } else {
+                                Text(value)
+                                    .font(.system(.body, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding(16)
+                        .frame(
+                            minWidth: geo.size.width,
+                            minHeight: geo.size.height,
+                            alignment: .topLeading
+                        )
                     }
                 }
                 .background(Color(nsColor: .textBackgroundColor))
             }
         }
-        .frame(minWidth: 480, minHeight: 300)
+        // Sized like the edit sheet: a cell worth opening in its own window is usually
+        // a large document, and the tree needs width for deep nesting before it starts
+        // scrolling horizontally.
+        .frame(
+            minWidth: 480, idealWidth: 900,  maxWidth: .infinity,
+            minHeight: 320, idealHeight: 640, maxHeight: .infinity
+        )
         .onAppear {
-            guard columnDataType == "json" || columnDataType == "jsonb" else { return }
+            guard isJSONDataType(columnDataType) else { return }
             guard let data = value.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed),
                   let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
@@ -1853,10 +1948,21 @@ private struct JSONTreeView: View {
     let value: JSONValue
 
     var body: some View {
-        ScrollView([.horizontal, .vertical]) {
-            JSONNodeView(value: value, depth: 0)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        // A ScrollView proposes an unspecified size along each axis it scrolls, so
+        // `maxWidth: .infinity` collapses to the content's own width and the document
+        // ends up floating in the middle of the pane. Pinning to the measured viewport
+        // with a *min* keeps it top-left while still letting deep nesting scroll past
+        // the right edge.
+        GeometryReader { geo in
+            ScrollView([.horizontal, .vertical]) {
+                JSONNodeView(value: value, depth: 0)
+                    .padding(16)
+                    .frame(
+                        minWidth: geo.size.width,
+                        minHeight: geo.size.height,
+                        alignment: .topLeading
+                    )
+            }
         }
         .background(Color(nsColor: .textBackgroundColor))
     }
@@ -1878,15 +1984,22 @@ private struct JSONNodeView: View {
             switch value {
             case .object(let pairs):
                 DisclosureGroup(isExpanded: $isExpanded) {
-                    ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
-                        HStack(alignment: .top, spacing: 4) {
-                            Text(pair.0 + ":")
-                                .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(.primary)
-                            JSONNodeView(value: pair.1, depth: depth + 1)
+                    // A DisclosureGroup stacks its content with centre alignment, which
+                    // leaves every row floating mid-pane and the indentation meaningless.
+                    // The VStack is what pins the block to the left.
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
+                            HStack(alignment: .top, spacing: 4) {
+                                Text(pair.0 + ":")
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundStyle(.primary)
+                                JSONNodeView(value: pair.1, depth: depth + 1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 16)
                         }
-                        .padding(.leading, 16)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
                     Text(isExpanded ? "{" : "{ \(pairs.count) }")
                         .font(.system(.body, design: .monospaced))
@@ -1895,15 +2008,19 @@ private struct JSONNodeView: View {
 
             case .array(let items):
                 DisclosureGroup(isExpanded: $isExpanded) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
-                        HStack(alignment: .top, spacing: 4) {
-                            Text("\(idx):")
-                                .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                            JSONNodeView(value: item, depth: depth + 1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                            HStack(alignment: .top, spacing: 4) {
+                                Text("\(idx):")
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                JSONNodeView(value: item, depth: depth + 1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 16)
                         }
-                        .padding(.leading, 16)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
                     Text(isExpanded ? "[" : "[ \(items.count) ]")
                         .font(.system(.body, design: .monospaced))

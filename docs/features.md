@@ -51,6 +51,7 @@ _Generated from source: v2026.04.07-00_
 - Derived columns — surface a SQL expression such as `data->>'vehicleId'` as a real grid column, so values inside a JSON blob can be sorted and filtered like any other
 - Discover keys: sample a `json`/`jsonb` column's top-level keys (first 1 000 object rows) and add any of them as a derived column in one click
 - Inline row editing via primary key (tables only); derived columns are read-only and excluded from copied INSERT statements
+- `json` / `jsonb` cells open in a syntax-highlighted editor — indented automatically on open, with a Format button and live validation that blocks saving invalid JSON
 - Insert new rows via modal form with per-column NULL toggles and type badges (tables with primary key only)
 - Delete rows with confirmation (tables with primary key only)
 - Copy selected rows or all visible rows as CSV, JSON, or INSERT SQL
