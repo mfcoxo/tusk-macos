@@ -194,7 +194,9 @@ private struct ConnectionSection: View {
     /// each schema's object arrays are narrowed and empty schemas are omitted.
     /// Uses cachedGrouped for the expensive grouping step; filtering is a cheap second pass.
     private var schemas: [SchemaGroupEntry] {
-        let grouped = cachedGrouped
+        // Hidden schemas stay hidden even while filtering — the point is to get them
+        // out of the way permanently.
+        let grouped = cachedGrouped.filter { !connection.hiddenSchemas.contains($0.name) }
         let filter  = debouncedFilter.lowercased()
 
         func matches(_ name: String) -> Bool { filter.isEmpty || name.lowercased().contains(filter) }
@@ -424,7 +426,15 @@ private struct SchemaRow: View {
                 .contentShape(Rectangle())
                 .onTapGesture { isExpanded.toggle() }
                 .contextMenu {
+                    Button("Hide Schema") {
+                        var updated = connection
+                        updated.hiddenSchemas.insert(schema)
+                        appState.updateConnectionSettings(updated)
+                    }
+                    .help("Hide from the sidebar; restore from the connection's menu")
+
                     if appState.isConnected(connection) && !connection.isReadOnly {
+                        Divider()
                         Button("New Table…") {
                             appState.createTableTarget = CreateTableTarget(
                                 schema: schema,
@@ -1127,6 +1137,24 @@ private struct ConnectionHeader: View {
                 if !connection.isReadOnly {
                     Divider()
                     Button("New Schema…") { createSchema(for: connection) }
+                }
+                if !connection.hiddenSchemas.isEmpty {
+                    Divider()
+                    Menu("Hidden Schemas (\(connection.hiddenSchemas.count))") {
+                        ForEach(connection.hiddenSchemas.sorted(), id: \.self) { schema in
+                            Button("Show \(schema)") {
+                                var updated = connection
+                                updated.hiddenSchemas.remove(schema)
+                                appState.updateConnectionSettings(updated)
+                            }
+                        }
+                        Divider()
+                        Button("Show All") {
+                            var updated = connection
+                            updated.hiddenSchemas = []
+                            appState.updateConnectionSettings(updated)
+                        }
+                    }
                 }
                 if databases.count > 1 {
                     Divider()

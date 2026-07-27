@@ -26,6 +26,7 @@ _Generated from source: v2026.04.07-00_
 - Right-click a table: Rename, Truncate, or Drop (with CASCADE option)
 - Right-click a schema: New Table wizard with column builder, type picker, nullable/default/PK fields, and live DDL preview
 - Live filter bar for schema items
+- Right-click a schema to hide it from the sidebar; restore from the connection's Hidden Schemas menu (stored per connection)
 - ⌘R or right-click to refresh schema; auto-refreshes on connect
 - Role browser: view and open role detail tabs
 

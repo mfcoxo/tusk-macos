@@ -37,6 +37,12 @@ private struct GeneralSettings: View {
         Form {
             Section("Sidebar") {
                 Toggle("Show table sizes", isOn: $showTableSizes)
+                LabeledContent("Hidden schemas") {
+                    Text("Right-click a schema to hide it; restore from the connection's menu.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Section("Data Browser") {
