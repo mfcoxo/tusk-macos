@@ -56,6 +56,13 @@ final class AppState {
     var editingConnection: Connection? = nil
     var connectingIDs: Set<UUID> = []
     var createTableTarget: CreateTableTarget? = nil
+    /// Connections that failed to come back up on launch, keyed by id. Surfaced as a
+    /// warning badge on the sidebar row rather than an alert — a stack of modals is a
+    /// hostile way to greet someone who opened the app on a train.
+    var reconnectErrors: [UUID: String] = [:]
+    /// Guards session restore against running twice, which a second window would
+    /// otherwise cause.
+    private var hasRestoredSession = false
 
     init() {
         connections = ConnectionStore.shared.load()
@@ -196,6 +203,8 @@ final class AppState {
         clients[connection.id] = newClient
         activeDatabase[connection.id] = connection.database
         selectedConnectionID = connection.id
+        reconnectErrors.removeValue(forKey: connection.id)
+        SessionStore.shared.markConnected(connection.id, database: connection.database)
 
         // Bind any file-based query tabs that were opened without a connection.
         for idx in queryTabs.indices where queryTabs[idx].sourceURL != nil && queryTabs[idx].connectionID == nil {
@@ -216,6 +225,59 @@ final class AppState {
         } else {
             await loadDatabases(for: connection)
         }
+    }
+
+    // MARK: - Session restore
+
+    /// Brings back the connections that were live when the app last closed. Driven
+    /// from `ContentView`'s task, since `init` cannot await.
+    ///
+    /// Connections come up concurrently — one unreachable host behind a VPN should
+    /// not hold up the three that are fine — and a failure leaves the row
+    /// disconnected with the reason on its badge, not a modal in the way.
+    func restoreSession() async {
+        guard !hasRestoredSession else { return }
+        hasRestoredSession = true
+        guard UserDefaults.standard.object(forKey: "tusk.session.restoreConnections") as? Bool ?? true else { return }
+
+        let saved = SessionStore.shared.activeConnections
+        // Reconnect to the database that was actually open, which `switchDatabase`
+        // may have moved away from the connection's configured one.
+        let targets: [Connection] = connections.compactMap { connection in
+            guard let database = saved[connection.id] else { return nil }
+            var target = connection
+            if !database.isEmpty { target.database = database }
+            return target
+        }
+        guard !targets.isEmpty else { return }
+
+        // Started together, then awaited together. Each task inherits this method's
+        // MainActor isolation, so recording a failure needs no hand-off back.
+        let attempts = targets.map { target in
+            Task {
+                do {
+                    try await connect(target)
+                } catch {
+                    reconnectErrors[target.id] = error.localizedDescription
+                }
+            }
+        }
+        for attempt in attempts { await attempt.value }
+
+        // Each connect claims the selection as it lands, so the last one to finish
+        // would otherwise decide it — restore what was actually selected, falling
+        // back to the first connection that came up.
+        if let remembered = SessionStore.shared.selectedConnection, clients[remembered] != nil {
+            selectedConnectionID = remembered
+        } else if let firstLive = targets.first(where: { clients[$0.id] != nil }) {
+            selectedConnectionID = firstLive.id
+        }
+    }
+
+    /// Records the selected connection for the next launch. Called on termination —
+    /// `selectedConnectionID` changes far too often to persist on every write.
+    func persistSelectedConnection() {
+        SessionStore.shared.selectedConnection = selectedConnectionID
     }
 
     func disconnect(_ connection: Connection) {
@@ -240,6 +302,10 @@ final class AppState {
         superuserConnections.remove(connection.id)
         connectionRoles.removeValue(forKey: connection.id)
         columnCache.removeValue(forKey: connection.id)
+        reconnectErrors.removeValue(forKey: connection.id)
+        // Disconnecting is a decision about the next launch too — this connection
+        // was not left open, so it should not come back on its own.
+        SessionStore.shared.markDisconnected(connection.id)
         if createTableTarget?.connectionID == connection.id {
             createTableTarget = nil
         }
@@ -597,6 +663,7 @@ final class AppState {
         }
         clients[connectionID] = newClient
         activeDatabase[connectionID] = database
+        SessionStore.shared.markConnected(connectionID, database: database)
 
         // Close table tabs belonging to this connection — they were for the old database
         let tabsToClose = openTabs.filter {

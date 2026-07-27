@@ -31,12 +31,21 @@ struct SettingsView: View {
 private struct GeneralSettings: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("tusk.sidebar.showTableSizes")     private var showTableSizes     = false
+    @AppStorage("tusk.session.restoreConnections") private var restoreConnections = true
     @AppStorage("tusk.dataBrowser.pageSize")       private var dataBrowserPageSize = 1_000
 
     var body: some View {
         Form {
             Section("Sidebar") {
                 Toggle("Show table sizes", isOn: $showTableSizes)
+            }
+
+            Section("Startup") {
+                Toggle("Reconnect on launch", isOn: $restoreConnections)
+                Text("Reopens the connections that were live when Tusk last closed, on the database each one was browsing. Connections you disconnected stay closed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Data Browser") {
