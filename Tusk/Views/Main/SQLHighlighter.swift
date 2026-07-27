@@ -63,8 +63,8 @@ enum SQLHighlighter {
         textStorage.endEditing()
     }
 
-    /// Incremental highlight called from NSTextStorageDelegate.textStorage(_:willProcessEditing:range:changeInLength:).
-    /// Must NOT call beginEditing/endEditing — the text storage is already inside an editing session.
+    /// Incremental highlight of the edited paragraph. Must NOT call beginEditing/endEditing
+    /// itself — the caller brackets the whole pass so it lands as one attribute-only edit.
     /// Highlights only the affected paragraph(s), falling back to a full-document pass when
     /// the document contains block comment delimiters (/* or */).
     static func highlightEdited(_ textStorage: NSTextStorage, editedRange: NSRange, font: NSFont) {

@@ -40,8 +40,8 @@ enum JSONHighlighter {
         textStorage.endEditing()
     }
 
-    /// Incremental highlight called from NSTextStorageDelegate. Must NOT call
-    /// beginEditing/endEditing — the storage is already inside an editing session.
+    /// Incremental highlight of the edited paragraph. Must NOT call beginEditing/endEditing
+    /// itself — the caller brackets the whole pass so it lands as one attribute-only edit.
     static func highlightEdited(_ textStorage: NSTextStorage, editedRange: NSRange, font: NSFont) {
         let text = textStorage.string
         guard !text.isEmpty else { return }
