@@ -1069,6 +1069,10 @@ struct ResultsGrid: View {
     // Column layout — order, visibility, pinning, widths and links all live in the
     // per-table config, read from and written back to TableConfigStore.
     private let defaultColumnWidth: CGFloat = 150
+    /// Vertical padding inside a data cell — the breathing room above and below the
+    /// text. Also what the page-scroll maths measures a row by, so the two cannot
+    /// drift apart.
+    private let cellVerticalPadding: CGFloat = 5
     @State private var config = TableViewConfig()
     @State private var dragStartWidths: [Int: CGFloat] = [:]
     @State private var syncedRow: Int? = nil
@@ -1144,6 +1148,12 @@ struct ResultsGrid: View {
     @State private var editingIsNull: Bool = false
     @State private var isSavingEdit = false
     @State private var editError: String? = nil
+    /// True while the edit is happening in the cell itself rather than in the sheet.
+    @State private var editingInline = false
+    /// A failed inline save. Shown as an alert, with the cell left in edit mode so
+    /// the typed value survives the failure.
+    @State private var inlineSaveError: String? = nil
+    @FocusState private var inlineEditFocused: Bool
 
     // Delete confirmation state
     @State private var deletingRowIndex: Int? = nil
@@ -1171,12 +1181,16 @@ struct ResultsGrid: View {
             .focusable()
             .focused($isFocused)
             .focusEffectDisabled()
+            // Both handlers stand down while a cell is being edited in place —
+            // otherwise ↑/↓ would move the row cursor and ⌘A would select every row
+            // instead of the text in the field.
             .onKeyPress(keys: [.upArrow, .downArrow, .pageUp, .pageDown]) { press in
+                guard !editingInline else { return .ignored }
                 handleKeyNavigation(press: press, viewHeight: geo.size.height)
                 return .handled
             }
             .onKeyPress(keys: [.init("a")], phases: .down) { press in
-                guard press.modifiers.contains(.command) else { return .ignored }
+                guard !editingInline, press.modifiers.contains(.command) else { return .ignored }
                 handleSelectAll()
                 return .handled
             }
@@ -1185,7 +1199,7 @@ struct ResultsGrid: View {
         .sheet(item: $expandedCell) { content in
             CellDetailView(value: content.value, columnDataType: content.columnDataType)
         }
-        .sheet(isPresented: Binding(get: { editingRowIndex != nil }, set: { if !$0 { clearEditing() } })) {
+        .sheet(isPresented: Binding(get: { editingRowIndex != nil && !editingInline }, set: { if !$0 { clearEditing() } })) {
             EditCellSheet(
                 columnName: editingColName,
                 text: $editingText,
@@ -1195,6 +1209,11 @@ struct ResultsGrid: View {
                 onSave: { await commitEdit() },
                 onCancel: { clearEditing() }
             )
+        }
+        .alert("Couldn't Save Cell", isPresented: Binding(get: { inlineSaveError != nil }, set: { if !$0 { inlineSaveError = nil } })) {
+            Button("OK", role: .cancel) { inlineSaveError = nil }
+        } message: {
+            Text(inlineSaveError ?? "")
         }
         .alert("Delete Row?", isPresented: Binding(get: { deletingRowIndex != nil }, set: { if !$0 { deletingRowIndex = nil } })) {
             Button("Delete", role: .destructive) {
@@ -1336,7 +1355,11 @@ struct ResultsGrid: View {
         let isSelected = selectedRows.contains(rowIndex)
         HStack(spacing: 0) {
             ForEach(colIndices, id: \.self) { colIndex in
-                dataCell(rowIndex: rowIndex, colIndex: colIndex, cell: row[colIndex])
+                if editingInline && editingRowIndex == rowIndex && editingColIndex == colIndex {
+                    inlineEditor(colIndex: colIndex)
+                } else {
+                    dataCell(rowIndex: rowIndex, colIndex: colIndex, cell: row[colIndex])
+                }
             }
         }
         .id(rowIndex)
@@ -1347,6 +1370,11 @@ struct ResultsGrid: View {
                 .onChanged { value in
                     guard value.translation == .zero else { return }
                     guard !NSEvent.modifierFlags.contains(.control) else { return }
+                    // A click inside the row being edited belongs to the field —
+                    // taking focus for the grid here would end the edit on every
+                    // caret placement. Clicking any other row does end it.
+                    if editingInline && editingRowIndex == rowIndex { return }
+                    if editingInline { clearEditing() }
                     isFocused = true
                     handleRowTap(rowIndex: rowIndex)
                 }
@@ -1382,7 +1410,7 @@ struct ResultsGrid: View {
             .lineLimit(1)
             .truncationMode(.tail)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.vertical, cellVerticalPadding)
             .frame(width: columnWidth(colIndex), alignment: .leading)
             .border(Color(nsColor: .separatorColor), width: 0.5)
             .modifier(CellClickGesture(
@@ -1394,7 +1422,9 @@ struct ResultsGrid: View {
                 },
                 onOpen: {
                     if canEdit && !isDerived(colIndex) {
-                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell)
+                        // Double-click edits in place where the value fits a one-line
+                        // field; the sheet still takes JSON and anything long.
+                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell, preferInline: true)
                     } else {
                         let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
                         expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
@@ -1424,10 +1454,43 @@ struct ResultsGrid: View {
                 }
                 if canEdit && !isDerived(colIndex) {
                     Divider()
+                    // The ellipsis is the promise of a dialog, and this one keeps
+                    // what a one-line field cannot offer: the NULL switch, room for
+                    // long values, and JSON formatting.
                     Button("Edit Cell…") {
-                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell)
+                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell, preferInline: false)
                     }
                 }
+            }
+    }
+
+    /// In-place editor for one cell. ↵ saves, ⎋ cancels, and clicking away leaves the
+    /// value untouched — an edit is only ever written by asking for it.
+    private func inlineEditor(colIndex: Int) -> some View {
+        TextField("", text: $editingText)
+            .textFieldStyle(.plain)
+            .lineLimit(1)
+            .focused($inlineEditFocused)
+            .disabled(isSavingEdit)
+            .onSubmit { Task { await commitEdit() } }
+            .onExitCommand { clearEditing() }
+            .onChange(of: inlineEditFocused) { _, focused in
+                // Clicking away abandons the edit rather than leaving an orphaned
+                // field behind. Not while saving — the field is disabled then, which
+                // drops focus by itself — and not behind a failure alert, which needs
+                // the typed value still there when it is dismissed.
+                guard !focused, !isSavingEdit, inlineSaveError == nil else { return }
+                clearEditing()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, cellVerticalPadding)
+            .frame(width: columnWidth(colIndex), alignment: .leading)
+            .background(Color(nsColor: .textBackgroundColor))
+            .overlay { Rectangle().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+            .onAppear {
+                // A hop after insertion: focus set in the same pass as the field's
+                // own appearance doesn't stick.
+                DispatchQueue.main.async { inlineEditFocused = true }
             }
     }
 
@@ -1549,7 +1612,9 @@ struct ResultsGrid: View {
         return result.columns[c].name
     }
 
-    private func startEditing(rowIndex: Int, colIndex: Int, cell: QueryCell) {
+    /// Opens the editor for a cell. `preferInline` asks for editing in place, which
+    /// only plain scalar values get — see `isInlineEditable`.
+    private func startEditing(rowIndex: Int, colIndex: Int, cell: QueryCell, preferInline: Bool) {
         // Binary data cannot be round-tripped through a text field — skip silently.
         if case .bytes = cell { return }
         // Defensive: an expression column has no column behind it to UPDATE.
@@ -1559,6 +1624,17 @@ struct ResultsGrid: View {
         editingIsNull = cell.isNull
         editingText = cell.isNull ? "" : cell.displayValue
         editError = nil
+        editingInline = preferInline && isInlineEditable(colIndex: colIndex, cell: cell)
+    }
+
+    /// True for values a one-line field can hold honestly. JSON keeps the sheet for
+    /// its formatting and validation, and a long or multi-line value keeps it because
+    /// a 150pt cell would hide most of what is being edited.
+    private func isInlineEditable(colIndex: Int, cell: QueryCell) -> Bool {
+        let dataType = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
+        guard !isJSONDataType(dataType) else { return false }
+        let value = cell.displayValue
+        return !value.contains("\n") && value.count <= 300
     }
 
     private func clearEditing() {
@@ -1568,6 +1644,7 @@ struct ResultsGrid: View {
         editingIsNull = false
         isSavingEdit = false
         editError = nil
+        editingInline = false
     }
 
     private func commitEdit() async {
@@ -1578,7 +1655,22 @@ struct ResultsGrid: View {
               let execute = onExecuteSQL else { return }
 
         let colName = result.columns[colIndex].name
-        let newValueSQL = editingIsNull ? "NULL" : "'\(editingText.replacingOccurrences(of: "'", with: "''"))'"
+        let original = result.rows[rowIndex][colIndex]
+
+        // ↵ on a field nobody touched shouldn't write. The sheet's Save is always an
+        // explicit ask, so this only applies to editing in place.
+        if editingInline {
+            let unchanged = original.isNull ? editingText.isEmpty : original.displayValue == editingText
+            if unchanged {
+                clearEditing()
+                return
+            }
+        }
+
+        // The inline field has no NULL switch: emptying it means the empty string,
+        // except on a cell that was already NULL, where it means "left alone".
+        let isNull = editingInline ? (editingIsNull && editingText.isEmpty) : editingIsNull
+        let newValueSQL = isNull ? "NULL" : "'\(editingText.replacingOccurrences(of: "'", with: "''"))'"
         guard let whereClause = buildWhereClause(row: result.rows[rowIndex]) else {
             editError = "Cannot update: one or more primary key columns are missing from the result."
             return
@@ -1593,7 +1685,13 @@ struct ResultsGrid: View {
             clearEditing()
         } catch {
             isSavingEdit = false
-            editError = error.localizedDescription
+            // The sheet shows its own error inline; an in-cell edit has nowhere to
+            // put one, so it goes to an alert and the field stays open behind it.
+            if editingInline {
+                inlineSaveError = error.localizedDescription
+            } else {
+                editError = error.localizedDescription
+            }
         }
     }
 
@@ -1713,7 +1811,7 @@ struct ResultsGrid: View {
     private func handleKeyNavigation(press: KeyPress, viewHeight: CGFloat) {
         guard !result.rows.isEmpty else { return }
         let lastRow = result.rows.count - 1
-        let rowHeight = contentFontSize + 6
+        let rowHeight = contentFontSize + cellVerticalPadding * 2
         let pageRows = max(1, Int(viewHeight / rowHeight))
         let currentCursor = keyboardCursor ?? lastSelectedRow ?? 0
         let shift = press.modifiers.contains(.shift)
