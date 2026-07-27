@@ -30,6 +30,13 @@ struct TuskApp: App {
             TuskCommands(appState: appState)
         }
 
+        // Standard macOS settings window. Declaring this scene is what puts
+        // "Settings…" (⌘,) in the app menu, so TuskCommands no longer supplies one.
+        Settings {
+            SettingsView()
+                .environment(appState)
+        }
+
         Window("About Tusk", id: "about") {
             AboutView()
         }

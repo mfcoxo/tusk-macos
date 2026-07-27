@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var appState: AppState
+    @Environment(\.openSettings) private var openSettings
     @AppStorage("tusk.sidebar.fontSize")       private var sidebarFontSize    = 13.0
     @AppStorage("tusk.sidebar.fontDesign")     private var sidebarFontDesign: TuskFontDesign = .sansSerif
     @AppStorage("tusk.sidebar.showTableSizes") private var showTableSizes     = false
@@ -92,14 +93,11 @@ struct SidebarView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
-                    appState.isShowingSettings.toggle()
+                    openSettings()
                 } label: {
                     Image(systemName: "gearshape")
                 }
-                .help("Appearance settings")
-                .popover(isPresented: $appState.isShowingSettings, arrowEdge: .bottom) {
-                    SettingsPopover()
-                }
+                .help("Settings")
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
