@@ -169,6 +169,27 @@ extension DerivedColumn {
         if expression.contains(";") {
             return "Expression cannot contain “;”."
         }
+        if let key = doubleQuotedJSONKey(in: expression) {
+            // PostgreSQL reads "x" as an identifier, so `data->>"key"` asks for a
+            // *column* named key and fails with `column "key" does not exist` — at
+            // query time, long after this sheet is gone.
+            return "JSON keys need single quotes: use ->>'\(key)', not ->>\"\(key)\"."
+        }
+        return nil
+    }
+
+    /// The key in a `->` / `->>` step that was written with double quotes, if any.
+    private static func doubleQuotedJSONKey(in expression: String) -> String? {
+        var rest = Substring(expression)
+        while let arrow = rest.range(of: "->") {
+            rest = rest[arrow.upperBound...]
+            // `->>` is the same step with an extra `>`.
+            if rest.first == ">" { rest = rest.dropFirst() }
+            let operand = rest.drop { $0 == " " }
+            guard operand.first == "\"" else { continue }
+            let body = operand.dropFirst()
+            if let close = body.firstIndex(of: "\"") { return String(body[..<close]) }
+        }
         return nil
     }
 }

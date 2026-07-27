@@ -80,19 +80,54 @@ struct DataBrowserView: View {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = state.error {
-                ContentUnavailableView(error, systemImage: "exclamationmark.triangle")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // A derived column is the one config change that can break the query,
+                // and the config sheet lives inside the grid below — which never
+                // renders while the query is failing. Without a way out from here,
+                // one bad expression makes the table permanently unopenable.
+                ContentUnavailableView {
+                    Label("Query failed", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    if !state.appliedDerived.isEmpty {
+                        VStack(spacing: 10) {
+                            Text(state.appliedDerived.count == 1
+                                 ? "This table has one derived column. Its expression is evaluated as SQL, so it is the likely cause."
+                                 : "This table has \(state.appliedDerived.count) derived columns. Their expressions are evaluated as SQL, so one of them is the likely cause.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            ForEach(state.appliedDerived) { derived in
+                                HStack(spacing: 6) {
+                                    Text(derived.label).font(.caption).fontWeight(.medium)
+                                    Text(derived.expression)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Button("Remove") { removeDerived(derived) }
+                                        .font(.caption)
+                                }
+                            }
+
+                            if state.appliedDerived.count > 1 {
+                                Button("Remove All Derived Columns") { removeAllDerived() }
+                            }
+                        }
+                        .frame(maxWidth: 460)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let result = state.result {
                 VStack(spacing: 0) {
-                    if result.rows.isEmpty {
-                        let canInsert = !isView && !isReadOnly && columns.contains(where: { $0.isPrimaryKey })
-                        ContentUnavailableView("Empty Table", systemImage: "tray",
-                            description: Text(canInsert
-                                ? "This table has no data. Use the + button in the toolbar to add the first row."
-                                : "This table has no data."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ResultsGrid(
+                    // Rendered even with no rows. The column config sheet lives inside
+                    // the grid, so swapping the grid out for a placeholder leaves an
+                    // empty table's columns permanently unconfigurable — the same trap
+                    // a failed query used to set. With no rows the grid is just its
+                    // header row, which is still worth having and still right-clickable.
+                    ResultsGrid(
                             result: result,
                             configKey: configKey,
                             connectionID: connectionID,
@@ -136,7 +171,11 @@ struct DataBrowserView: View {
                                 triggerLoad()
                             }
                         )
-                    }
+                        // Floated rather than swapped in, and hit-testing stays off, so
+                        // the header row behind it keeps its context menu.
+                        .overlay(alignment: .top) {
+                            if result.rows.isEmpty { emptyTableHint }
+                        }
                     Divider()
                     statusBar(result: result)
                 }
@@ -453,6 +492,55 @@ struct DataBrowserView: View {
     // MARK: - Load
 
     /// Cancels any in-flight load and starts a fresh one.
+    /// Shown over an empty grid, clear of the header row it floats above.
+    private var emptyTableHint: some View {
+        let canInsert = !isView && !isReadOnly && columns.contains(where: { $0.isPrimaryKey })
+        return VStack(spacing: 6) {
+            Image(systemName: "tray")
+                .font(.largeTitle)
+                .foregroundStyle(.tertiary)
+            Text("Empty Table")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            Text(canInsert
+                 ? "This table has no data. Use the + button in the toolbar to add the first row."
+                 : "This table has no data.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 320)
+        }
+        .padding(.top, 72)
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
+    }
+
+    /// Drops one derived column from the stored config and reloads. The recovery path
+    /// out of a query the column itself broke, so it has to write through to
+    /// `TableConfigStore` rather than only to `appliedDerived` — otherwise reopening
+    /// the table brings the bad expression straight back.
+    private func removeDerived(_ derived: DerivedColumn) {
+        var config = TableConfigStore.shared.config(for: configKey)
+        config.derived.removeAll { $0.id == derived.id }
+        // Settings keyed by the label would otherwise linger on a column that no
+        // longer exists — same cleanup the config sheet does.
+        config.hidden.remove(derived.label)
+        config.pinned.remove(derived.label)
+        config.widths.removeValue(forKey: derived.label)
+        config.links.removeValue(forKey: derived.label)
+        config.order.removeAll { $0 == derived.label }
+        TableConfigStore.shared.save(config, for: configKey)
+
+        state.appliedDerived = config.derived
+        state.offset = 0
+        triggerLoad()
+    }
+
+    private func removeAllDerived() {
+        for derived in state.appliedDerived { removeDerived(derived) }
+    }
+
     private func triggerLoad() {
         state.loadTask?.cancel()
         state.loadTask = Task { await load() }
