@@ -227,5 +227,51 @@ private struct DetailTabItem: View {
             .buttonStyle(.plain)
             .help("Close tab")
         }
+        .overlay { MiddleClickCatcher { appState.closeDetailTab(tab.id) } }
+    }
+}
+
+// MARK: - Middle click
+
+/// SwiftUI has no middle-click gesture. This overlay claims auxiliary-button events
+/// only — `hitTest` returns nil for everything else, so ordinary clicks fall straight
+/// through to the tab button and its close button underneath.
+private struct MiddleClickCatcher: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> NSView { CatcherView(action: action) }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? CatcherView)?.action = action
+    }
+
+    private final class CatcherView: NSView {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            switch NSApp.currentEvent?.type {
+            case .otherMouseDown, .otherMouseUp, .otherMouseDragged:
+                return super.hitTest(point)
+            default:
+                return nil
+            }
+        }
+
+        override func otherMouseUp(with event: NSEvent) {
+            // Button 2 is the middle button; leave 3 and 4 (back/forward) alone.
+            guard event.buttonNumber == 2 else {
+                super.otherMouseUp(with: event)
+                return
+            }
+            action()
+        }
     }
 }
