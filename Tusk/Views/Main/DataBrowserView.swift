@@ -11,6 +11,10 @@ final class DataBrowserState {
     var offset: Int = 0
     var filterText: String = ""
     var filterColumn: String? = nil
+    /// Derived columns reflected in the current `result`. Held here for the same
+    /// reason, and compared against the config so that presentation-only changes —
+    /// resizing, pinning, reordering — never trigger a re-query.
+    var appliedDerived: [DerivedColumn] = []
     var loadTask: Task<Void, Never>? = nil
     var filterDebounceTask: Task<Void, Never>? = nil
 
@@ -33,6 +37,10 @@ struct DataBrowserView: View {
     var columns: [ColumnInfo] = []
     @Bindable var state: DataBrowserState
 
+    private var configKey: String {
+        TableConfigStore.key(connectionID: connectionID, schema: schemaName, table: tableName)
+    }
+
     private var qualifiedName: String { "\(quoteIdentifier(schemaName)).\(quoteIdentifier(tableName))" }
     @AppStorage("tusk.dataBrowser.pageSize") private var pageSize = 1_000
     private static let allowedPageSizes = [50, 100, 500, 1_000, 5_000]
@@ -47,6 +55,8 @@ struct DataBrowserView: View {
     @State private var copiedJSON = false
     @State private var copiedJSONTask: Task<Void, Never>? = nil
     @State private var showingInsertSheet = false
+    /// Bumped to ask the grid to open its column config sheet.
+    @State private var configRequestID: UUID? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,13 +81,25 @@ struct DataBrowserView: View {
                     } else {
                         ResultsGrid(
                             result: result,
-                            columnWidthsPersistenceKey: "tusk.colwidths.\(connectionID)\u{0}\(schemaName)\u{0}\(tableName)",
-                            pinnedColumnsPersistenceKey: "tusk.pinned.\(connectionID)\u{0}\(schemaName)\u{0}\(tableName)",
+                            configKey: configKey,
+                            connectionID: connectionID,
+                            derivedLabels: Set(state.appliedDerived.map(\.label)),
+                            configRequestID: configRequestID,
+                            onConfigChanged: { newConfig in
+                                // Only derived columns change the query; order, width
+                                // and pinning are presentation-only.
+                                guard newConfig.derived != state.appliedDerived else { return }
+                                state.appliedDerived = newConfig.derived
+                                state.offset = 0
+                                triggerLoad()
+                            },
                             copyAsInsert: (isView || isReadOnly) ? nil : { rows in
-                                copyRowsAsInsert(schema: schemaName, table: tableName, columns: result.columns, rows: rows)
+                                let (cols, insertable) = withoutDerived(columns: result.columns, rows: rows)
+                                copyRowsAsInsert(schema: schemaName, table: tableName, columns: cols, rows: insertable)
                             },
                             tableColumns: (isView || isReadOnly) ? [] : columns,
-                            qualifiedTableName: qualifiedName,
+                            schemaName: schemaName,
+                            tableName: tableName,
                             onExecuteSQL: (isView || isReadOnly) ? nil : { sql in
                                 try await executeAndRefresh(sql: sql)
                             },
@@ -107,7 +129,12 @@ struct DataBrowserView: View {
             }
         }
         .task {
-            if state.result == nil { triggerLoad() }
+            // Pick up derived columns added while this tab was in the background.
+            let derived = TableConfigStore.shared.config(for: configKey).derived
+            if state.result == nil || state.appliedDerived != derived {
+                state.appliedDerived = derived
+                triggerLoad()
+            }
             if state.estimatedRowCount == nil { await loadEstimatedRowCount() }
         }
         .onChange(of: schemaName + "." + tableName) { _, _ in
@@ -145,6 +172,13 @@ struct DataBrowserView: View {
                 }
             }
 
+            Button {
+                configRequestID = UUID()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .help("Configure columns — show, hide, reorder, and derive columns")
+
             rowCountView
 
             Spacer()
@@ -153,6 +187,9 @@ struct DataBrowserView: View {
                 Text("All columns").tag(nil as String?)
                 ForEach(columns, id: \.name) { col in
                     Text(col.name).tag(col.name as String?)
+                }
+                ForEach(state.appliedDerived) { derived in
+                    Text(derived.label).tag(derived.label as String?)
                 }
             }
             .pickerStyle(.menu)
@@ -264,7 +301,8 @@ struct DataBrowserView: View {
 
             if !isView && !isReadOnly {
                 Button {
-                    copyRowsAsInsert(schema: schemaName, table: tableName, columns: result.columns, rows: result.rows) {
+                    let (cols, insertable) = withoutDerived(columns: result.columns, rows: result.rows)
+                    copyRowsAsInsert(schema: schemaName, table: tableName, columns: cols, rows: insertable) {
                         copiedInsert = true
                         copiedInsertTask?.cancel()
                         copiedInsertTask = Task { try? await Task.sleep(for: .milliseconds(1500)); if !Task.isCancelled { copiedInsert = false } }
@@ -356,6 +394,43 @@ struct DataBrowserView: View {
         state.loadTask = Task { await load() }
     }
 
+    /// Columns and row cells with the derived ones stripped, kept positionally
+    /// aligned. Derived columns are expressions, not real columns, so an INSERT
+    /// naming them would not be valid SQL — CSV and JSON exports keep them, since
+    /// there the user asked to see exactly what is on screen.
+    private func withoutDerived(columns: [QueryColumn], rows: [[QueryCell]]) -> ([QueryColumn], [[QueryCell]]) {
+        let derivedLabels = Set(state.appliedDerived.map(\.label))
+        guard !derivedLabels.isEmpty else { return (columns, rows) }
+        let keep = columns.indices.filter { !derivedLabels.contains(columns[$0].name) }
+        return (
+            keep.map { columns[$0] },
+            rows.map { row in keep.compactMap { row.indices.contains($0) ? row[$0] : nil } }
+        )
+    }
+
+    /// `*` plus one aliased expression per derived column. They come back as ordinary
+    /// result columns, which is what lets the grid treat them like any other.
+    private var selectList: String {
+        guard !state.appliedDerived.isEmpty else { return "*" }
+        let extras = state.appliedDerived.map { "\($0.expression) AS \(quoteIdentifier($0.label))" }
+        return (["*"] + extras).joined(separator: ", ")
+    }
+
+    /// The `column::text ILIKE` target for the search box. PostgreSQL cannot
+    /// reference an output alias in WHERE, so a derived column has to be filtered
+    /// through its expression rather than its name.
+    private func filterTarget() -> String {
+        guard let column = state.filterColumn else {
+            // No column selected means search the whole row, via the table's own
+            // row-to-text cast — which already covers the underlying JSON.
+            return quoteIdentifier(tableName)
+        }
+        if let derived = state.appliedDerived.first(where: { $0.label == column }) {
+            return "(\(derived.expression))"
+        }
+        return quoteIdentifier(column)
+    }
+
     private func load() async {
         guard !Task.isCancelled else { return }
         state.isLoading = true
@@ -363,7 +438,7 @@ struct DataBrowserView: View {
         // Only clear isLoading when this task was not superseded by a newer one.
         defer { if !Task.isCancelled { state.isLoading = false } }
 
-        let baseSQL = "SELECT * FROM \(qualifiedName)"
+        let baseSQL = "SELECT \(selectList) FROM \(qualifiedName)"
         var orderAndPage = ""
         if let col = sortColumn {
             orderAndPage += " ORDER BY \(quoteIdentifier(col)) \(sortAscending ? "ASC" : "DESC")"
@@ -375,12 +450,7 @@ struct DataBrowserView: View {
             if !state.filterText.isEmpty {
                 // Use a parameterized query so PostgreSQL can cache the plan (#216)
                 let filterValue = "%\(state.filterText)%"
-                let whereClause: String
-                if let col = state.filterColumn {
-                    whereClause = " WHERE \(quoteIdentifier(col))::text ILIKE "
-                } else {
-                    whereClause = " WHERE \(quoteIdentifier(tableName))::text ILIKE "
-                }
+                let whereClause = " WHERE \(filterTarget())::text ILIKE "
                 queryResult = try await client.queryParameterized(
                     prefix: baseSQL + whereClause,
                     filterParam: filterValue,
@@ -430,12 +500,7 @@ struct DataBrowserView: View {
         }
         defer { if !Task.isCancelled { state.isLoadingFilteredCount = false } }
         let filterValue = "%\(state.filterText)%"
-        let wherePrefix: String
-        if let col = state.filterColumn {
-            wherePrefix = "SELECT COUNT(*) FROM \(qualifiedName) WHERE \(quoteIdentifier(col))::text ILIKE "
-        } else {
-            wherePrefix = "SELECT COUNT(*) FROM \(qualifiedName) WHERE \(quoteIdentifier(tableName))::text ILIKE "
-        }
+        let wherePrefix = "SELECT COUNT(*) FROM \(qualifiedName) WHERE \(filterTarget())::text ILIKE "
         guard let result = try? await client.queryParameterized(prefix: wherePrefix, filterParam: filterValue, suffix: ""),
               let row = result.rows.first,
               case .integer(let count) = row.first,

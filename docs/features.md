@@ -47,7 +47,10 @@ _Generated from source: v2026.04.07-00_
 - Sortable columns — click header for ascending; click again for descending; third click clears sort
 - Resizable columns with widths persisted per connection, schema, and table
 - Pinned/frozen columns persisted per connection and table
-- Inline row editing via primary key (tables only)
+- Show, hide, and reorder columns — right-click a header for Hide Column or Configure Columns; order and visibility persist per table
+- Derived columns — surface a SQL expression such as `data->>'vehicleId'` as a real grid column, so values inside a JSON blob can be sorted and filtered like any other
+- Discover keys: sample a `json`/`jsonb` column's top-level keys (first 1 000 object rows) and add any of them as a derived column in one click
+- Inline row editing via primary key (tables only); derived columns are read-only and excluded from copied INSERT statements
 - Insert new rows via modal form with per-column NULL toggles and type badges (tables with primary key only)
 - Delete rows with confirmation (tables with primary key only)
 - Copy selected rows or all visible rows as CSV, JSON, or INSERT SQL
