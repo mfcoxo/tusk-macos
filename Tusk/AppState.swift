@@ -53,6 +53,7 @@ final class AppState {
     // MARK: - UI state
     var isAddingConnection = false
     var isImportingPgpass = false
+    var isShowingQuickOpen = false
     var editingConnection: Connection? = nil
     var connectingIDs: Set<UUID> = []
     var createTableTarget: CreateTableTarget? = nil

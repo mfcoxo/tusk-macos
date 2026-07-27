@@ -31,6 +31,7 @@
 		88CB8E03F6BAAA888B4887F2 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B49B9D6360FE850DD93363 /* AppState.swift */; };
 		8BC64A5B72B6437F52A7EC49 /* ActivityMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75B070C67054E9379142805B /* ActivityMonitorView.swift */; };
 		8BFABBAE3E2552D7B68ED705 /* SplitViewAutosave.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64EF8F3C6D1DAA9DADEBD38E /* SplitViewAutosave.swift */; };
+		9396450F641C97D7C03D8BCA /* QuickOpenSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3A9164633F7231BD4B0CC0 /* QuickOpenSheet.swift */; };
 		9EF64556295E01772AA50486 /* FunctionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F1FC4557C5B581972CE00D /* FunctionDetailView.swift */; };
 		A2845865FD833A6DE48D7963 /* SQLTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B5D84046EF2C8F752BDD6C /* SQLTextEditor.swift */; };
 		B2A213CD67282059C4F6BF65 /* ImportPgpassSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6038974D90CCB0515EE83 /* ImportPgpassSheet.swift */; };
@@ -91,6 +92,7 @@
 		BFF9AE44C9B548E1F4421ABD /* AddConstraintSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddConstraintSheet.swift; sourceTree = "<group>"; };
 		CD380525258BD900E61098D9 /* CreateRoleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateRoleSheet.swift; sourceTree = "<group>"; };
 		D84F6197423F6B815DCFF5EC /* TableDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableDetailView.swift; sourceTree = "<group>"; };
+		DA3A9164633F7231BD4B0CC0 /* QuickOpenSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickOpenSheet.swift; sourceTree = "<group>"; };
 		DAC42E3023CAE6227191B992 /* TuskApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuskApp.swift; sourceTree = "<group>"; };
 		E076541405A093D0D492A269 /* PgpassImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PgpassImporter.swift; sourceTree = "<group>"; };
 		E1576217C7FBD3F87C830FD0 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
@@ -201,6 +203,7 @@
 				F73CB2DC9ECA618E4D65A9DE /* ExplainPlanView.swift */,
 				61F1FC4557C5B581972CE00D /* FunctionDetailView.swift */,
 				54DB2C1EDCFE2EC1D9FC21ED /* QueryEditorView.swift */,
+				DA3A9164633F7231BD4B0CC0 /* QuickOpenSheet.swift */,
 				7D55DC649CC6986737268922 /* RelationsView.swift */,
 				A053CF122F6C07ED2D8AB8D8 /* RoleDetailView.swift */,
 				7463E8EFBD3C2C180D34F4A9 /* SequenceDetailView.swift */,
@@ -369,6 +372,7 @@
 				E261F6FFA021917237C6D8B4 /* PgpassImporter.swift in Sources */,
 				16C056E3414DCF8938D6DFA4 /* QueryEditorView.swift in Sources */,
 				2E45EA7D8AE4CB19451C82E6 /* QueryResult.swift in Sources */,
+				9396450F641C97D7C03D8BCA /* QuickOpenSheet.swift in Sources */,
 				2A084C868154BFE4D6EF03F6 /* RelationsView.swift in Sources */,
 				28F290BFB76D187A26ABAD44 /* RoleDetailView.swift in Sources */,
 				B4EC8AF4B1FDCE660985FCA1 /* SQLHighlighter.swift in Sources */,
