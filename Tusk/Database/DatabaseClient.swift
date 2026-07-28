@@ -958,6 +958,15 @@ private func pgCellString(bytes: ByteBuffer, dataType: PostgresDataType) -> Stri
         if us != 0 || parts.isEmpty { parts.append(timeStr) }
         return parts.joined(separator: " ")
 
+    case .jsonb:
+        // Binary `jsonb` prefixes the payload with a one-byte format version; plain
+        // `json` does not. Left in place it is an invisible control character that
+        // makes every downstream consumer — the cell editor's Format button, the JSON
+        // tree, exports — fail to parse an otherwise valid document. Only version 1
+        // exists; anything else falls through to the raw-text path unchanged.
+        guard buf.readInteger(as: UInt8.self) == 1 else { break }
+        return buf.readString(length: buf.readableBytes) ?? ""
+
     default:
         break
     }

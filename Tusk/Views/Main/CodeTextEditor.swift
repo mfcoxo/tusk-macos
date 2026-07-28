@@ -1,10 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// An NSTextView-backed editor with live SQL syntax highlighting.
-struct SQLTextEditor: NSViewRepresentable {
+/// An NSTextView-backed editor with live syntax highlighting, driven by `syntax`.
+struct CodeTextEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var selectedRange: NSRange
+    var syntax: CodeSyntax = .sql
     var fontSize: Double = Double(NSFont.systemFontSize)
     var isEditable: Bool = true
     var focusRequestID: UUID?
@@ -14,6 +15,7 @@ struct SQLTextEditor: NSViewRepresentable {
     init(
         text: Binding<String>,
         selectedRange: Binding<NSRange> = .constant(NSRange()),
+        syntax: CodeSyntax = .sql,
         fontSize: Double = Double(NSFont.systemFontSize),
         isEditable: Bool = true,
         focusRequestID: UUID? = nil,
@@ -21,6 +23,7 @@ struct SQLTextEditor: NSViewRepresentable {
     ) {
         _text = text
         _selectedRange = selectedRange
+        self.syntax = syntax
         self.fontSize = fontSize
         self.isEditable = isEditable
         self.focusRequestID = focusRequestID
@@ -57,7 +60,7 @@ struct SQLTextEditor: NSViewRepresentable {
         if !text.isEmpty, let storage = textView.textStorage {
             storage.delegate = context.coordinator
             textView.string = text
-            SQLHighlighter.highlight(storage, font: editorFont)
+            syntax.highlight(storage, font: editorFont)
         } else {
             textView.textStorage?.delegate = context.coordinator
         }
@@ -74,14 +77,14 @@ struct SQLTextEditor: NSViewRepresentable {
         // Re-apply font if it changed (e.g. user adjusted content font size setting)
         if textView.font != editorFont, let storage = textView.textStorage {
             textView.font = editorFont
-            SQLHighlighter.highlight(storage, font: editorFont)
+            syntax.highlight(storage, font: editorFont)
             textView.typingAttributes = baseTypingAttributes
         }
         // Only update text when it changed externally (e.g. tab switch)
         guard textView.string != text, let storage = textView.textStorage else { return }
         let sel = textView.selectedRange()
         textView.string = text
-        SQLHighlighter.highlight(storage, font: editorFont)
+        syntax.highlight(storage, font: editorFont)
         textView.typingAttributes = baseTypingAttributes
         let safeLocation = min(sel.location, (text as NSString).length)
         textView.setSelectedRange(NSRange(location: safeLocation, length: 0))
@@ -93,10 +96,13 @@ struct SQLTextEditor: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
-        var parent: SQLTextEditor
+        var parent: CodeTextEditor
         private var handledFocusRequestID: UUID?
+        /// Character range touched by the edit currently in flight, recorded by the
+        /// text storage delegate and consumed by `textDidChange`.
+        private var pendingEditedRange: NSRange?
 
-        init(_ parent: SQLTextEditor) { self.parent = parent }
+        init(_ parent: CodeTextEditor) { self.parent = parent }
 
         func focusIfNeeded(_ textView: NSTextView) {
             guard let requestID = parent.focusRequestID,
@@ -114,8 +120,11 @@ struct SQLTextEditor: NSViewRepresentable {
 
         // MARK: - NSTextStorageDelegate
 
-        /// Called from within the text storage editing session (inside endEditing).
-        /// Must NOT call beginEditing/endEditing — use incremental highlight path only.
+        /// Records what changed so `textDidChange` knows which paragraph to re-highlight.
+        /// Deliberately does no highlighting of its own: applying attributes here widens
+        /// the storage's edited range to cover the whole paragraph, and AppKit's post-edit
+        /// selection fixup then moves the insertion point to the end of that widened range
+        /// — the cursor jumped to the start of the next line on every keystroke.
         /// AppKit always calls this on the main thread; @MainActor isolation is safe.
         func textStorage(
             _ textStorage: NSTextStorage,
@@ -123,10 +132,9 @@ struct SQLTextEditor: NSViewRepresentable {
             range editedRange: NSRange,
             changeInLength delta: Int
         ) {
-            // Only re-highlight when actual characters changed, not attribute-only updates
-            // (attribute-only updates come from the highlighter itself — guard prevents re-entry).
+            // Only track character changes; attribute-only passes come from the highlighter itself.
             guard editedMask.contains(.editedCharacters) else { return }
-            SQLHighlighter.highlightEdited(textStorage, editedRange: editedRange, font: parent.editorFont)
+            pendingEditedRange = editedRange
         }
 
         // MARK: - NSTextViewDelegate
@@ -135,10 +143,29 @@ struct SQLTextEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             // Push text change to binding
             parent.text = textView.string
+
+            // Highlight only once the character edit has been fully processed, so the
+            // attribute pass forms its own edit with no length change and AppKit leaves
+            // the insertion point where the user put it.
+            if let storage = textView.textStorage {
+                let editedRange = pendingEditedRange.map { clamp($0, to: storage.length) }
+                    ?? clamp(textView.selectedRange(), to: storage.length)
+                storage.beginEditing()
+                parent.syntax.highlightEdited(storage, editedRange: editedRange, font: parent.editorFont)
+                storage.endEditing()
+            }
+            pendingEditedRange = nil
+
             // Restore base typing attributes so the next inserted character never
-            // inherits stale colour from a deleted token. Highlighting was already
-            // applied by the NSTextStorageDelegate callback above.
+            // inherits stale colour from a deleted token.
             textView.typingAttributes = parent.baseTypingAttributes
+        }
+
+        /// Keeps a recorded range valid against the post-edit storage length, so the
+        /// highlighter's `paragraphRange(for:)` call can never go out of bounds.
+        private func clamp(_ range: NSRange, to length: Int) -> NSRange {
+            let location = min(max(range.location, 0), length)
+            return NSRange(location: location, length: min(range.length, length - location))
         }
 
         @objc func selectionDidChange(_ notification: Notification) {

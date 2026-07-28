@@ -125,7 +125,7 @@ struct FunctionDetailView: View {
     // MARK: - Source pane
 
     private func sourcePane(detail: FunctionDetail) -> some View {
-        SQLTextEditor(
+        CodeTextEditor(
             text: .constant(detail.source),
             fontSize: contentFontSize,
             isEditable: false
