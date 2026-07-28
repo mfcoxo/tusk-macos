@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// What a link's schema picker is set to. `sameAsSource` is the relative option —
+/// selectable without waiting for the connection's table list, which is what lets a
+/// link be configured the moment the sheet opens.
+private enum LinkSchemaChoice: Hashable {
+    case unset
+    case sameAsSource
+    case named(String)
+}
+
 /// Per-table column configuration: order, visibility, pinning, links, and derived
 /// columns. Edits write straight through the binding and commit on change, so the
 /// grid behind the sheet updates live.
@@ -20,13 +29,19 @@ struct ColumnConfigSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedColumn: String? = nil
+    @State private var applyToAllSchemasWithSameName = false
+    @State private var applyToAllConnectionsWithSameName = false
 
     // Link target, chosen schema → table → column. Split into three pickers because
     // one flat list of every table in the database is both unusable and slow to build.
-    @State private var linkSchema: String? = nil
+    @State private var linkSchema: LinkSchemaChoice = .unset
     @State private var linkTable: String? = nil
     @State private var targetColumns: [ColumnInfo] = []
     @State private var isLoadingTargetColumns = false
+    /// True while the connection's table list is being fetched. The schema and table
+    /// pickers read from that list, and it is empty until some other part of the app
+    /// happens to refresh the schema — so this sheet kicks it off itself.
+    @State private var isLoadingSchemaTables = false
 
     /// Working copy of the selected derived column's expression, applied on ↵.
     @State private var editingExpression = ""
@@ -55,9 +70,40 @@ struct ColumnConfigSheet: View {
         }
     }
 
-    private var tablesInLinkSchema: [TableInfo] {
-        guard let linkSchema else { return [] }
-        return allTables.filter { $0.schema == linkSchema }.sorted { $0.name < $1.name }
+    /// The schema a link target is resolved against — the source table's own schema
+    /// for a relative link, which is also the schema whose tables the picker lists.
+    private var resolvedLinkSchema: String? {
+        switch linkSchema {
+        case .unset:        return nil
+        case .sameAsSource: return schemaName
+        case .named(let s): return s
+        }
+    }
+
+    /// True when this config is shared, so any absolute schema written into a link
+    /// travels to schemas and connections where it may mean nothing.
+    private var isShared: Bool {
+        applyToAllSchemasWithSameName || applyToAllConnectionsWithSameName
+    }
+
+    private var tablesInLinkSchema: [String] {
+        guard let resolvedLinkSchema else { return [] }
+        var names = allTables.filter { $0.schema == resolvedLinkSchema }.map(\.name)
+        // Keep a stored target selectable before the table list arrives, so an
+        // existing link renders as itself rather than as a blank picker.
+        if let linkTable, !names.contains(linkTable) { names.append(linkTable) }
+        return names.sorted()
+    }
+
+    /// Fetches the connection's tables if nothing else has yet. Without this the
+    /// schema and table pickers sit empty with no indication anything is missing.
+    private func ensureSchemaTablesLoaded() async {
+        guard let connectionID, allTables.isEmpty, !isLoadingSchemaTables,
+              let connection = appState.connections.first(where: { $0.id == connectionID })
+        else { return }
+        isLoadingSchemaTables = true
+        defer { isLoadingSchemaTables = false }
+        try? await appState.refreshSchema(for: connection)
     }
 
     /// Columns holding JSON, which are the ones worth sampling for keys.
@@ -91,7 +137,12 @@ struct ColumnConfigSheet: View {
             footer
         }
         .frame(width: 720, height: 500)
-        .onAppear { selectedColumn = selectedColumn ?? orderedNames.first }
+        .onAppear {
+            selectedColumn = selectedColumn ?? orderedNames.first
+            applyToAllSchemasWithSameName = config.applyToAllSchemasWithSameName
+            applyToAllConnectionsWithSameName = config.applyToAllConnectionsWithSameName
+        }
+        .task { await ensureSchemaTablesLoaded() }
         .task(id: selectedColumn) { await seedLinkPickers() }
     }
 
@@ -301,36 +352,53 @@ struct ColumnConfigSheet: View {
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                 GridRow {
                     Text("Schema").font(.caption).foregroundStyle(.secondary)
-                    Picker("", selection: $linkSchema) {
-                        Text("—").tag(nil as String?)
-                        ForEach(availableSchemas, id: \.self) { schema in
-                            Text(schema).tag(schema as String?)
+                    HStack(spacing: 6) {
+                        // "Same schema" needs no table list, so this picker is usable
+                        // immediately even while the schema names are still loading.
+                        Picker("", selection: $linkSchema) {
+                            Text("—").tag(LinkSchemaChoice.unset)
+                            Text("Same schema as this table").tag(LinkSchemaChoice.sameAsSource)
+                            ForEach(availableSchemas, id: \.self) { schema in
+                                Text(schema).tag(LinkSchemaChoice.named(schema))
+                            }
                         }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 240)
-                    .onChange(of: linkSchema) { _, _ in
-                        linkTable = nil
-                        targetColumns = []
+                        .labelsHidden()
+                        .frame(maxWidth: 240)
+                        .onChange(of: linkSchema) { _, _ in
+                            linkTable = nil
+                            targetColumns = []
+                        }
+                        if isLoadingSchemaTables {
+                            ProgressView()
+                                .controlSize(.small)
+                                .help("Loading the schema list for this connection…")
+                        }
                     }
                 }
                 GridRow {
                     Text("Table").font(.caption).foregroundStyle(.secondary)
-                    Picker("", selection: $linkTable) {
-                        Text("—").tag(nil as String?)
-                        ForEach(tablesInLinkSchema) { table in
-                            Text(table.name).tag(table.name as String?)
+                    HStack(spacing: 6) {
+                        Picker("", selection: $linkTable) {
+                            Text("—").tag(nil as String?)
+                            ForEach(tablesInLinkSchema, id: \.self) { table in
+                                Text(table).tag(table as String?)
+                            }
                         }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 240)
-                    .disabled(linkSchema == nil)
-                    .onChange(of: linkTable) { _, newValue in
-                        guard let schema = linkSchema, let table = newValue else {
-                            targetColumns = []
-                            return
+                        .labelsHidden()
+                        .frame(maxWidth: 240)
+                        .disabled(linkSchema == .unset || isLoadingSchemaTables)
+                        .onChange(of: linkTable) { _, newValue in
+                            guard let schema = resolvedLinkSchema, let table = newValue else {
+                                targetColumns = []
+                                return
+                            }
+                            Task { await loadTargetColumns(schema: schema, table: table) }
                         }
-                        Task { await loadTargetColumns(schema: schema, table: table) }
+                        if isLoadingSchemaTables {
+                            ProgressView()
+                                .controlSize(.small)
+                                .help("Loading the table list for this connection…")
+                        }
                     }
                 }
                 GridRow {
@@ -346,10 +414,22 @@ struct ColumnConfigSheet: View {
                         .frame(maxWidth: 240)
                         .disabled(linkTable == nil || isLoadingTargetColumns)
                         if isLoadingTargetColumns {
-                            ProgressView().controlSize(.small)
+                            ProgressView()
+                                .controlSize(.small)
+                                .help("Loading the columns of the target table…")
                         }
                     }
                 }
+            }
+
+            if isShared, case .named(let chosen) = linkSchema, chosen != schemaName {
+                Label(
+                    "This config is shared, but the link points at “\(chosen)” specifically. It will still open “\(chosen)” from every other schema and connection.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Text("Match this column's value against the target column. For one-to-many, point at the *other* table's foreign key — e.g. from `id` to `order_items.order_id`.")
@@ -360,7 +440,7 @@ struct ColumnConfigSheet: View {
             if configured != nil {
                 Button("Clear Custom Link") {
                     config.links.removeValue(forKey: name)
-                    linkSchema = nil
+                    linkSchema = isShared ? .sameAsSource : .unset
                     linkTable = nil
                     targetColumns = []
                     onCommit()
@@ -376,12 +456,15 @@ struct ColumnConfigSheet: View {
         Binding(
             get: { config.links[name]?.toColumn },
             set: { column in
-                guard let schema = linkSchema, let table = linkTable, let column else {
+                guard linkSchema != .unset, let table = linkTable, let column else {
                     config.links.removeValue(forKey: name)
                     onCommit()
                     return
                 }
-                config.links[name] = ColumnLink(toSchema: schema, toTable: table, toColumn: column)
+                // nil schema is the relative link — see `ColumnLink.toSchema`.
+                var target: String? = nil
+                if case .named(let schema) = linkSchema { target = schema }
+                config.links[name] = ColumnLink(toSchema: target, toTable: table, toColumn: column)
                 onCommit()
             }
         )
@@ -390,14 +473,18 @@ struct ColumnConfigSheet: View {
     /// Points the pickers at the selected column's existing custom link, if any.
     private func seedLinkPickers() async {
         guard let name = selectedColumn, let existing = config.links[name] else {
-            linkSchema = nil
+            // A shared config starts relative: an absolute schema chosen here would
+            // follow the config into schemas where it means something else.
+            linkSchema = isShared ? .sameAsSource : .unset
             linkTable = nil
             targetColumns = []
             return
         }
-        linkSchema = existing.toSchema
+        linkSchema = existing.toSchema.map { LinkSchemaChoice.named($0) } ?? .sameAsSource
         linkTable = existing.toTable
-        await loadTargetColumns(schema: existing.toSchema, table: existing.toTable)
+        await loadTargetColumns(
+            schema: existing.resolvedSchema(sourceSchema: schemaName), table: existing.toTable
+        )
     }
 
     private func loadTargetColumns(schema: String, table: String) async {
@@ -601,17 +688,53 @@ struct ColumnConfigSheet: View {
     // MARK: - Footer
 
     private var footer: some View {
-        HStack {
-            Button("Reset to Defaults") {
-                config = TableViewConfig()
-                onCommit()
+        VStack(spacing: 0) {
+            Divider()
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    Toggle("Apply to all schemas with same name", isOn: $applyToAllSchemasWithSameName)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                        .onChange(of: applyToAllSchemasWithSameName) { _, newValue in
+                            config.applyToAllSchemasWithSameName = newValue
+                            onCommit()
+                        }
+                    Text("Syncs across all schemas in this connection")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                HStack(spacing: 12) {
+                    Toggle("Apply to all connections with same name", isOn: $applyToAllConnectionsWithSameName)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                        .onChange(of: applyToAllConnectionsWithSameName) { _, newValue in
+                            config.applyToAllConnectionsWithSameName = newValue
+                            onCommit()
+                        }
+                    Text("Syncs across all connections (dev, prod, etc.)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
             }
-            .disabled(config.isEmpty)
-            Spacer()
-            Button("Done") { dismiss() }
-                .keyboardShortcut(.defaultAction)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+            HStack {
+                Button("Reset to Defaults") {
+                    config = TableViewConfig()
+                    applyToAllSchemasWithSameName = false
+                    applyToAllConnectionsWithSameName = false
+                    onCommit()
+                }
+                .disabled(config.isEmpty)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 }

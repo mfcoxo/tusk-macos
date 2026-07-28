@@ -204,7 +204,7 @@ struct TableDetailView: View {
                 onOpenLink: { link, value in
                     appState.openOrActivateTableTab(
                         connectionID: connectionID,
-                        schema: link.toSchema,
+                        schema: link.resolvedSchema(sourceSchema: schemaName),
                         tableName: link.toTable,
                         lockedFilter: LockedFilter(column: link.toColumn, value: value)
                     )

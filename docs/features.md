@@ -113,7 +113,9 @@ Details:
 - Right-click a session: cancel its query or terminate the backend, both with confirmation dialogs
 - Passwords redacted in query display
 
-## Appearance
+## Settings
+
+Standard macOS settings window (⌘, or the sidebar gear), grouped into General, Appearance, and Notifications.
 
 - Font family picker (sans-serif / serif / monospace) — separate settings for sidebar and content
 - Font size slider (11–17 pt in 1 pt steps) — separate settings for sidebar and content

@@ -39,7 +39,6 @@
 		9EF64556295E01772AA50486 /* FunctionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F1FC4557C5B581972CE00D /* FunctionDetailView.swift */; };
 		A2845865FD833A6DE48D7963 /* SQLTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07B5D84046EF2C8F752BDD6C /* SQLTextEditor.swift */; };
 		AA4990D5F8B8B43DDCFCDD27 /* AppState+DeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBCAABDD2A2B42B2B5F86F83 /* AppState+DeepLink.swift */; };
-		B2123B053A58F7D78FEE550A /* SettingsPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F1C8E9BF3BF31794B0FF27A /* SettingsPopover.swift */; };
 		B2A213CD67282059C4F6BF65 /* ImportPgpassSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6038974D90CCB0515EE83 /* ImportPgpassSheet.swift */; };
 		B3A1EC28832572F3CC389E9B /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B48A2CA1E506E6FDF0786437 /* Connection.swift */; };
 		B4EC8AF4B1FDCE660985FCA1 /* SQLHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CCC2BABC5778B46E7417764 /* SQLHighlighter.swift */; };
@@ -48,6 +47,7 @@
 		C6F1A2C8FEB37DC5CF8D0232 /* SponsorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A823F170F4A78F83472BF32E /* SponsorView.swift */; };
 		D2C2E33CC9F0F6438C8814A7 /* DataBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 934FF1C0EBB58E15CCAFABEA /* DataBrowserView.swift */; };
 		DAECA2B92659612616C8E742 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09DE3A60259B635D1BA6AEE2 /* SidebarView.swift */; };
+		DC3082F957681C9A9E5EAE48 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ADC2499C6336999CE925C10 /* SettingsView.swift */; };
 		DE4F3724A5C82253871A3906 /* TuskApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAC42E3023CAE6227191B992 /* TuskApp.swift */; };
 		E089453CC03E346608C81935 /* AddConstraintSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF9AE44C9B548E1F4421ABD /* AddConstraintSheet.swift */; };
 		E261F6FFA021917237C6D8B4 /* PgpassImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E076541405A093D0D492A269 /* PgpassImporter.swift */; };
@@ -67,7 +67,6 @@
 		14F6038974D90CCB0515EE83 /* ImportPgpassSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportPgpassSheet.swift; sourceTree = "<group>"; };
 		15B49B9D6360FE850DD93363 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		193CE42C808DDA972A10DACE /* Constants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Constants.swift; sourceTree = "<group>"; };
-		1F1C8E9BF3BF31794B0FF27A /* SettingsPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPopover.swift; sourceTree = "<group>"; };
 		1FF763FE618CB1AE4E595F53 /* Tusk.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tusk.entitlements; sourceTree = "<group>"; };
 		20FA73EB14CC2935FEAA0551 /* TableConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableConfigStore.swift; sourceTree = "<group>"; };
 		27CA54BB707DD57462515F8E /* CloudSQLInstancePickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSQLInstancePickerSheet.swift; sourceTree = "<group>"; };
@@ -90,6 +89,7 @@
 		94B3CB106A5350A8C72161B8 /* CloudSQLProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSQLProxy.swift; sourceTree = "<group>"; };
 		94BE01E87D7E3C7BDDE1D73E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		96F5828E4107ADDC7A4AED6B /* ColumnConfigSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColumnConfigSheet.swift; sourceTree = "<group>"; };
+		9ADC2499C6336999CE925C10 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		9D9E80D332E3F0E63E0DEBF9 /* EnumDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnumDetailView.swift; sourceTree = "<group>"; };
 		9EBD0E0FCEF86AA688735504 /* QueryResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryResult.swift; sourceTree = "<group>"; };
 		A053CF122F6C07ED2D8AB8D8 /* RoleDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoleDetailView.swift; sourceTree = "<group>"; };
@@ -194,7 +194,7 @@
 			isa = PBXGroup;
 			children = (
 				DF644D5B57B257CEC7BFA7E9 /* CursorRect.swift */,
-				1F1C8E9BF3BF31794B0FF27A /* SettingsPopover.swift */,
+				9ADC2499C6336999CE925C10 /* SettingsView.swift */,
 				64EF8F3C6D1DAA9DADEBD38E /* SplitViewAutosave.swift */,
 			);
 			path = Components;
@@ -397,7 +397,7 @@
 				A2845865FD833A6DE48D7963 /* SQLTextEditor.swift in Sources */,
 				EBAD0BABD60043A2CFC574C9 /* SSHTunnel.swift in Sources */,
 				0D8DDDD1DAF8C4B529F3301C /* SequenceDetailView.swift in Sources */,
-				B2123B053A58F7D78FEE550A /* SettingsPopover.swift in Sources */,
+				DC3082F957681C9A9E5EAE48 /* SettingsView.swift in Sources */,
 				DAECA2B92659612616C8E742 /* SidebarView.swift in Sources */,
 				8BFABBAE3E2552D7B68ED705 /* SplitViewAutosave.swift in Sources */,
 				C6F1A2C8FEB37DC5CF8D0232 /* SponsorView.swift in Sources */,
