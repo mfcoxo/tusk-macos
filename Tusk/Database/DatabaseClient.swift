@@ -262,6 +262,37 @@ actor DatabaseClient {
         }
     }
 
+    /// Distinct top-level keys in a `json`/`jsonb` column, sampled from the first
+    /// 1 000 rows that hold an object. Used to offer derived columns without making
+    /// the user remember key names.
+    ///
+    /// The `jsonb_typeof` guard is load-bearing: `jsonb_object_keys` raises an error
+    /// on scalar or array JSONB, so a single such row would fail the whole query.
+    /// The LIMIT sits on the inner scan, which keeps this bounded on a large table.
+    func jsonbKeys(schema: String, table: String, column: String) async throws -> [String] {
+        let qualified = "\(quoteIdentifier(schema)).\(quoteIdentifier(table))"
+        let col = quoteIdentifier(column)
+        let result = try await query("""
+            SELECT DISTINCT k
+            FROM (
+                SELECT jsonb_object_keys(d) AS k
+                FROM (
+                    SELECT \(col)::jsonb AS d
+                    FROM \(qualified)
+                    WHERE \(col) IS NOT NULL
+                      AND jsonb_typeof(\(col)::jsonb) = 'object'
+                    LIMIT 1000
+                ) sampled
+            ) keys
+            ORDER BY k
+            """)
+
+        return result.rows.compactMap { row in
+            guard case .text(let key) = row.first else { return nil }
+            return key
+        }
+    }
+
     func tableDDL(schema: String, table: String) async throws -> String {
         let s = schema.sqlEscaped
         let t = table.sqlEscaped

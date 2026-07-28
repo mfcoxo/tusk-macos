@@ -138,6 +138,17 @@ func copyRowsAsJSON(columns: [QueryColumn], rows: [[QueryCell]], completion: (@M
 
 // MARK: - INSERT copy helpers
 
+/// True for `json` / `jsonb` columns.
+///
+/// Compared case-insensitively because the two sources of type names disagree:
+/// `information_schema.columns.data_type` (behind `ColumnInfo`) yields lowercase
+/// `jsonb`, while PostgresNIO's `PostgresDataType.description` (behind
+/// `QueryColumn`) yields uppercase `JSONB`.
+func isJSONDataType(_ dataType: String) -> Bool {
+    let lowered = dataType.lowercased()
+    return lowered == "json" || lowered == "jsonb"
+}
+
 func quoteIdentifier(_ name: String) -> String {
     "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
 }
