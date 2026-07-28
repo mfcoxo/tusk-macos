@@ -1747,11 +1747,6 @@ struct ResultsGrid: View {
 
     // MARK: - Edit helpers
 
-    private var editingColDataType: String {
-        guard let c = editingColIndex, c < result.columns.count else { return "" }
-        return result.columns[c].dataType
-    }
-
     private var editingColName: String {
         guard let c = editingColIndex, c < result.columns.count else { return "" }
         return result.columns[c].name
@@ -1902,6 +1897,12 @@ struct ResultsGrid: View {
         if isLink {
             return Text(cell.displayValue).foregroundStyle(.tint).underline()
         }
+        // A checkbox reads at a glance in a way "true" / "false" never does. Kept
+        // after the link case so a linked column always still looks clickable.
+        if case .bool(let flag) = cell {
+            let box = Text(Image(systemName: flag ? "checkmark.square.fill" : "square"))
+            return flag ? box.foregroundStyle(.tint) : box.foregroundStyle(.secondary)
+        }
         return Text(cell.displayValue).foregroundStyle(.primary)
     }
 
@@ -1929,9 +1930,11 @@ struct ResultsGrid: View {
         if isSelected {
             return Color.accentColor.opacity(0.15)
         }
+        // The tinted stripe leads. With the plain colour first, row 0 shares the
+        // header's background and reads as part of it rather than as data.
         return rowIndex.isMultiple(of: 2)
-            ? Color(nsColor: .controlAlternatingRowBackgroundColors[0])
-            : Color(nsColor: .controlAlternatingRowBackgroundColors[1])
+            ? Color(nsColor: .controlAlternatingRowBackgroundColors[1])
+            : Color(nsColor: .controlAlternatingRowBackgroundColors[0])
     }
 
     // MARK: - Mouse selection
