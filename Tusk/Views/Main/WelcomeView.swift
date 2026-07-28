@@ -37,10 +37,10 @@ struct WelcomeView: View {
                 .controlSize(.large)
             } else if !appState.clients.isEmpty {
                 Text("Click any table in the sidebar to browse its data and schema.")
-                    .foregroundStyle(.tertiary)
-                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: contentFontSize, design: contentFontDesign.design))
 
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     shortcutRow("⌘T", "New query tab")
                     shortcutRow("⌘↵", "Run query")
                     shortcutRow("⇧⌘↵", "Run current query")
@@ -50,10 +50,10 @@ struct WelcomeView: View {
                 .padding(.top, 8)
             } else {
                 Text("Select a connection in the sidebar to get started.")
-                    .foregroundStyle(.tertiary)
-                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: contentFontSize, design: contentFontDesign.design))
 
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     shortcutRow("⇧⌘N", "New connection")
                     shortcutRow("⌘T", "New query tab")
                     shortcutRow("⌘↵", "Run query")
@@ -81,16 +81,16 @@ struct WelcomeView: View {
     private func shortcutRow(_ key: String, _ label: String) -> some View {
         HStack(spacing: 12) {
             Text(key)
-                .font(.system(.caption, design: .monospaced))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.quinary, in: RoundedRectangle(cornerRadius: 4))
-                .frame(width: 90, alignment: .center)
+                .font(.system(size: contentFontSize - 1, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+                .frame(width: contentFontSize * 7, alignment: .center)
             Text(label)
-                .font(.system(.caption, design: contentFontDesign.design))
+                .font(.system(size: contentFontSize, design: contentFontDesign.design))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 220)
+        .frame(width: contentFontSize * 21)
     }
 }
