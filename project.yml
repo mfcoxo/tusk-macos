@@ -29,6 +29,11 @@ targets:
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
         NSHumanReadableDescription: A minimal, privacy-first PostgreSQL client for macOS.
         NSPrincipalClass: NSApplication
+        # tusk://open/schema.table?column=value
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: com.tusk.app.deeplink
+            CFBundleURLSchemes: [tusk]
     entitlements:
       path: Tusk/Resources/Tusk.entitlements
       properties:

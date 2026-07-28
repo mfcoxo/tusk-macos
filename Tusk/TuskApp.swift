@@ -7,12 +7,23 @@ struct TuskApp: App {
     private let notificationDelegate = QueryNotificationDelegate()
 
     var body: some Scene {
-        WindowGroup {
+        // A single Window, not a WindowGroup. There is exactly one AppState — created
+        // once here and shared by every window the group would open — so extra
+        // windows were mirrors of the same tabs and selection rather than separate
+        // workspaces. A group also opens a fresh window per incoming URL, which is
+        // what made every tusk:// link spawn one. Tabs inside the window are the
+        // app's way of holding several things open.
+        Window("Tusk", id: "main") {
             ContentView()
                 .environment(appState)
                 .frame(minWidth: 900, minHeight: 600)
                 .onAppear {
                     UNUserNotificationCenter.current().delegate = notificationDelegate
+                }
+                // tusk://open/schema.table?column=value — see AppState+DeepLink.swift
+                .onOpenURL { url in
+                    NSApp.activate(ignoringOtherApps: true)
+                    Task { await appState.openDeepLink(url) }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .tuskActivateQueryTab).receive(on: RunLoop.main)) { note in
                     guard let tabID = note.userInfo?["tabID"] as? UUID,
@@ -24,6 +35,9 @@ struct TuskApp: App {
                     appState.activeDetailTabID = detailTab.id
                 }
         }
+        // Keep the real title bar: .hiddenTitleBar makes NavigationSplitView render
+        // its sidebar as a floating panel over the detail pane. The static "Tusk"
+        // title is instead blanked with .navigationTitle("") in SidebarView.
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
         .commands {
