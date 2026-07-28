@@ -23,6 +23,9 @@ struct Connection: Identifiable, Codable, Hashable, Sendable {
     var color: ConnectionColor = .blue
     var groupLabel: String = ""
     var notes: String = ""
+    /// Schemas the user has chosen not to see in the sidebar. Per connection, since
+    /// which schemas are noise depends entirely on the database.
+    var hiddenSchemas: Set<String> = []
 
     // SSH tunnel
     var sshEnabled: Bool = false
@@ -63,6 +66,7 @@ extension Connection {
         color       = try c.decodeIfPresent(ConnectionColor.self, forKey: .color) ?? .blue
         groupLabel  = try c.decodeIfPresent(String.self,  forKey: .groupLabel)  ?? ""
         notes       = try c.decodeIfPresent(String.self,  forKey: .notes)       ?? ""
+        hiddenSchemas = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenSchemas) ?? []
         sshEnabled  = try c.decodeIfPresent(Bool.self,    forKey: .sshEnabled)  ?? false
         sshHost     = try c.decodeIfPresent(String.self,  forKey: .sshHost)     ?? ""
         sshPort     = try c.decodeIfPresent(Int.self,     forKey: .sshPort)     ?? 22

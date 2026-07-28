@@ -108,6 +108,15 @@ final class AppState {
         }
     }
 
+    /// Persists a change that only affects presentation — hidden schemas, colour,
+    /// notes. Unlike `updateConnection` this never reconnects, because nothing about
+    /// the session has changed.
+    func updateConnectionSettings(_ connection: Connection) {
+        guard let index = connections.firstIndex(where: { $0.id == connection.id }) else { return }
+        connections[index] = connection
+        ConnectionStore.shared.save(connections)
+    }
+
     func duplicateConnection(_ connection: Connection) {
         var copy = connection
         copy.id = UUID()

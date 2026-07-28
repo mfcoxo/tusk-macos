@@ -56,6 +56,14 @@ struct TuskCommands: Commands {
         }
 
         CommandMenu("Database") {
+            Button("Quick Open Table…") {
+                appState.isShowingQuickOpen = true
+            }
+            .keyboardShortcut("o", modifiers: [.command, .shift])
+            .disabled(appState.clients.isEmpty)
+
+            Divider()
+
             Button("New Query Tab") {
                 if let connection = appState.selectedConnection {
                     appState.openQueryTab(for: connection)
