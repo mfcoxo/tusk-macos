@@ -11,6 +11,7 @@ _Generated from source: v2026.04.07-00_
 - Import a connection from a PostgreSQL URI (`postgres://` scheme) to auto-fill all fields
 - Test connection before saving (validates SSL and SSH tunnel end-to-end)
 - Multiple connections open simultaneously; one active database client per connection
+- Reconnects on launch to whatever was live when Tusk last closed, each on the database it was browsing rather than its configured default. Connections are restored in parallel, so one unreachable host doesn't hold up the rest; a failure leaves the row disconnected with the reason on its warning badge. Anything you disconnected by hand stays closed. Toggle in Settings ▸ General ▸ Startup
 - Duplicate connection (copies Keychain credentials)
 - Right-click a connection: connect, disconnect, refresh schema, edit, duplicate, or delete
 - Database switcher per connection
@@ -119,6 +120,7 @@ Standard macOS settings window (⌘, or the sidebar gear), grouped into General,
 
 - Font family picker (sans-serif / serif / monospace) — separate settings for sidebar and content
 - Font size slider (11–17 pt in 1 pt steps) — separate settings for sidebar and content
+- Reconnect on launch toggle — restores the previous session's connections
 - Table size display toggle for schema sidebar
 - Data browser page size setting (50 / 100 / 500 / 1 000 / 5 000)
 

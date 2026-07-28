@@ -16,6 +16,7 @@ struct ContentView: View {
             DetailView()
         }
         .navigationSplitViewStyle(.balanced)
+        .task { await appState.restoreSession() }
         .sheet(isPresented: $appState.isAddingConnection) {
             AddConnectionSheet(connection: nil)
                 .environment(\.font, .system(size: contentFontSize, design: contentFontDesign.design))

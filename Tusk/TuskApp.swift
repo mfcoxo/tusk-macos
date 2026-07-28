@@ -20,6 +20,10 @@ struct TuskApp: App {
                 .onAppear {
                     UNUserNotificationCenter.current().delegate = notificationDelegate
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    appState.persistSelectedConnection()
+                    appState.persistOpenTabs()
+                }
                 // tusk://open/schema.table?column=value — see AppState+DeepLink.swift
                 .onOpenURL { url in
                     NSApp.activate(ignoringOtherApps: true)

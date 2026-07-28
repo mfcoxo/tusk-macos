@@ -1088,6 +1088,11 @@ private struct ConnectionHeader: View {
                     .font(.system(size: sidebarFontSize - 3))
                     .foregroundStyle(.orange)
                     .help("Schema refresh failed: \(errorMsg)")
+            } else if let errorMsg = appState.reconnectErrors[connection.id] {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: sidebarFontSize - 3))
+                    .foregroundStyle(.orange)
+                    .help("Couldn't reconnect on launch: \(errorMsg)\nClick to try again.")
             }
 
             Spacer()
