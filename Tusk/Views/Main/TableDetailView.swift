@@ -16,6 +16,23 @@ struct TableDetailView: View {
     @Environment(AppState.self) private var appState
     @AppStorage("tusk.content.fontSize")   private var contentFontSize   = 13.0
     @AppStorage("tusk.content.fontDesign") private var contentFontDesign: TuskFontDesign = .sansSerif
+    @AppStorage("tusk.tabs.alwaysShow")    private var alwaysShowTabs    = true
+    /// Whether the Data / Columns / Keys… strip is pinned open. Toggled from the data
+    /// browser's toolbar, so browsing rows gets the full height by default.
+    @AppStorage("tusk.tableDetail.showTabs") private var showTableTabs = false
+
+    /// The detail tab bar already names the table, so repeating it in a header row
+    /// just costs vertical space. Only shown when there is no tab bar above.
+    private var showsHeader: Bool {
+        !alwaysShowTabs && appState.openTabs.count <= 1
+    }
+
+    /// The strip is always up on the other tabs — the toggle that hides it lives in
+    /// the data browser's toolbar, so hiding it anywhere else would strand the user
+    /// on a tab with no way back.
+    private var showsTabPicker: Bool {
+        showTableTabs || selectedTab != .data
+    }
 
     enum Tab { case data, columns, keys, relations, indexes, triggers, ddl }
 
@@ -70,10 +87,14 @@ struct TableDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            tabPicker
-            Divider()
+            if showsHeader {
+                header
+                Divider()
+            }
+            if showsTabPicker {
+                tabPicker
+                Divider()
+            }
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

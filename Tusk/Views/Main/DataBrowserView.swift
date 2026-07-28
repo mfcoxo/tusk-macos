@@ -56,6 +56,8 @@ struct DataBrowserView: View {
 
     private var qualifiedName: String { "\(quoteIdentifier(schemaName)).\(quoteIdentifier(tableName))" }
     @AppStorage("tusk.dataBrowser.pageSize") private var pageSize = 1_000
+    /// Shared with `TableDetailView`, which owns the strip this toggles.
+    @AppStorage("tusk.tableDetail.showTabs") private var showTableTabs = false
     private static let allowedPageSizes = [50, 100, 500, 1_000, 5_000]
     private var effectivePageSize: Int { Self.allowedPageSizes.contains(pageSize) ? pageSize : 1_000 }
 
@@ -247,6 +249,16 @@ struct DataBrowserView: View {
                 Image(systemName: "slider.horizontal.3")
             }
             .help("Configure columns and links — show, hide, reorder, and link columns to other tables")
+
+            Button {
+                showTableTabs.toggle()
+            } label: {
+                Image(systemName: "rectangle.topthird.inset.filled")
+                    .foregroundStyle(showTableTabs ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            }
+            .help(showTableTabs
+                  ? "Hide the table tabs"
+                  : "Show the table tabs — Columns, Foreign Keys, Relations, Indexes, Triggers, DDL")
 
             if let locked = lockedFilter {
                 lockedFilterChip(locked)

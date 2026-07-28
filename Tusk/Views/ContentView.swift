@@ -45,10 +45,11 @@ struct DetailView: View {
     @Environment(AppState.self) private var appState
     @AppStorage("tusk.content.fontSize")   private var contentFontSize   = 13.0
     @AppStorage("tusk.content.fontDesign") private var contentFontDesign: TuskFontDesign = .sansSerif
+    @AppStorage("tusk.tabs.alwaysShow")    private var alwaysShowTabs    = true
 
     var body: some View {
         VStack(spacing: 0) {
-            if appState.openTabs.count > 1 {
+            if alwaysShowTabs || appState.openTabs.count > 1 {
                 DetailTabBar()
                 Divider()
             }
