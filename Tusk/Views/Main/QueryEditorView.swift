@@ -1348,7 +1348,19 @@ struct ResultsGrid: View {
             selectedRows.removeAll()
             lastSelectedRow = nil
             keyboardCursor = nil
-            syncedRow = nil
+            // A new result is a new set of rows under the same scroll offset. The grid
+            // is no longer torn down and rebuilt between loads — that teardown is what
+            // used to put the view back at the top — so the next page has to be scrolled
+            // there explicitly, or a page turn from halfway down lands halfway down.
+            // Guarded like every other scroll here: row 0 does not exist in an empty
+            // result, and `scrollTo` on a missing id is a runtime issue, not a no-op.
+            guard !result.rows.isEmpty else { syncedRow = nil; return }
+            if isTwoPaneLayout {
+                syncedRow = 0
+            } else {
+                syncedRow = nil
+                scrollProxy?.scrollTo(0, anchor: .top)
+            }
         }
         // Loaded at the body level rather than inside a layout: which layout renders
         // depends on the pinned set, which is itself part of the config.

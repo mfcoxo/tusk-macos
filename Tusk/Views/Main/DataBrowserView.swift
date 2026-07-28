@@ -79,10 +79,13 @@ struct DataBrowserView: View {
             toolbar
             Divider()
 
-            if state.isLoading {
-                ProgressView("Loading…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = state.error {
+            // Loading is deliberately not a branch of its own. It used to be the first
+            // one, which meant every page turn, sort and refresh replaced the grid and
+            // the footer with a centred spinner and then put them back — a full blank
+            // flash for the length of a query that usually takes a few milliseconds.
+            // The previous page stays on screen instead, and the footer says it is
+            // being replaced.
+            if let error = state.error {
                 // A derived column is the one config change that can break the query,
                 // and the config sheet lives inside the grid below — which never
                 // renders while the query is failing. Without a way out from here,
@@ -182,6 +185,11 @@ struct DataBrowserView: View {
                     Divider()
                     statusBar(result: result)
                 }
+            } else if state.isLoading {
+                // Only reached before the first page has ever landed, where there is
+                // genuinely nothing to keep on screen.
+                ProgressView("Loading…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Color(nsColor: .textBackgroundColor)
             }
@@ -201,6 +209,10 @@ struct DataBrowserView: View {
             if state.filteredRowCount == nil && hasActiveConstraints { triggerFilteredCount() }
         }
         .onChange(of: schemaName + "." + tableName) { _, _ in
+            // Keeping the outgoing page on screen is right for a new page of the same
+            // table and wrong for a different table — those rows belong to something
+            // the view is no longer pointed at.
+            state.result = nil
             state.offset = 0
             state.filterColumn = nil
             state.estimatedRowCount = nil
@@ -375,6 +387,14 @@ struct DataBrowserView: View {
                 Divider()
                 Button("Count Exact Rows") { resolveExactTotal(thenJumpToLast: false) }
                     .disabled(state.isResolvingTotal)
+            }
+
+            // The rows above are the outgoing page until this stops. It replaces the
+            // blank screen that used to be the only sign a query was running.
+            if state.isLoading {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.leading, 2)
             }
 
             Spacer()
