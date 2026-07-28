@@ -73,20 +73,10 @@ struct DetailView: View {
     private func tabContent(for tab: DetailTab) -> some View {
         switch tab.kind {
         case .table(let connID, let schema, let tableName):
-            if let client = appState.clients[connID] {
-                let isView = appState.schemaTables[connID]?
-                    .first(where: { $0.schema == schema && $0.name == tableName })?.type == .view
-                let isReadOnly = appState.connections.first(where: { $0.id == connID })?.isReadOnly ?? false
-                TableDetailView(client: client, connectionID: connID, schemaName: schema, tableName: tableName, isView: isView, isReadOnly: isReadOnly)
-            } else {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("Connecting…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            tableDetail(connectionID: connID, schema: schema, tableName: tableName,
+                        initialTab: .data,
+                        lockedFilter: appState.tableTabFilters[tab.id],
+                        onClearLockedFilter: { appState.clearTableTabFilter(tab.id) })
         case .activityMonitor(let connID):
             if let client = appState.clients[connID],
                let connection = appState.connections.first(where: { $0.id == connID }) {
@@ -117,6 +107,44 @@ struct DetailView: View {
                let connection = appState.connections.first(where: { $0.id == connID }) {
                 FunctionDetailView(oid: oid, client: client, connection: connection)
             }
+        }
+    }
+
+    /// Shared by the plain and link-filtered table tabs — both resolve the same
+    /// client, view-ness and read-only flags, and show the same placeholder while
+    /// the connection is still coming up.
+    @ViewBuilder
+    private func tableDetail(
+        connectionID: UUID,
+        schema: String,
+        tableName: String,
+        initialTab: TableDetailView.Tab,
+        lockedFilter: LockedFilter?,
+        onClearLockedFilter: @escaping () -> Void
+    ) -> some View {
+        if let client = appState.clients[connectionID] {
+            let isView = appState.schemaTables[connectionID]?
+                .first(where: { $0.schema == schema && $0.name == tableName })?.type == .view
+            let isReadOnly = appState.connections.first(where: { $0.id == connectionID })?.isReadOnly ?? false
+            TableDetailView(
+                client: client,
+                connectionID: connectionID,
+                schemaName: schema,
+                tableName: tableName,
+                isView: isView,
+                isReadOnly: isReadOnly,
+                initialTab: initialTab,
+                lockedFilter: lockedFilter,
+                onClearLockedFilter: onClearLockedFilter
+            )
+        } else {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Connecting…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

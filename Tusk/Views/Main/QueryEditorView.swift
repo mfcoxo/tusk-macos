@@ -1006,17 +1006,49 @@ struct QueryEditorView: View {
 
 // MARK: - Results grid
 
+/// A clicked cell whose column has more than one link target.
+private struct LinkChoice: Identifiable {
+    let id: String
+    let links: [ColumnLink]
+    let value: FilterValue
+}
+
 struct ResultsGrid: View {
     let result: QueryResult
-    /// When provided, column widths are persisted to UserDefaults under this key.
-    var columnWidthsPersistenceKey: String? = nil
-    /// When provided, pinned column names are persisted to UserDefaults under this key.
-    var pinnedColumnsPersistenceKey: String? = nil
+    /// Identifies the per-table config (order, visibility, pinning, widths, links)
+    /// in `TableConfigStore`. Nil disables all column configuration — that is the
+    /// case for ad-hoc result sets, which have no table to attach settings to.
+    var configKey: String? = nil
+    /// Owning connection, used by the config sheet to browse link targets.
+    var connectionID: UUID? = nil
+    /// Foreign keys declared on the source table — forward links to a parent row.
+    var foreignKeys: [ForeignKeyInfo] = []
+    /// Foreign keys elsewhere pointing at this table — reverse links to the rows that
+    /// reference this one, e.g. `id` → `order_items.order_id`.
+    var incomingReferences: [IncomingReference] = []
+    /// Called when a link cell is clicked, with the link and the cell's value.
+    var onOpenLink: ((ColumnLink, FilterValue) -> Void)? = nil
+    /// Labels of expression-backed columns. They have no underlying column to
+    /// UPDATE, so they are excluded from inline editing.
+    var derivedLabels: Set<String> = []
+    /// Set to a fresh UUID to open the column config sheet from outside the grid —
+    /// the toolbar button, since a header right-click is not discoverable.
+    var configRequestID: UUID? = nil
+    /// Called after a config change is persisted, so the owner can re-query when the
+    /// change affects the SELECT list.
+    var onConfigChanged: ((TableViewConfig) -> Void)? = nil
     var copyAsInsert: (([[QueryCell]]) -> Void)? = nil
     /// Schema column metadata — when provided with `onExecuteSQL`, enables edit/delete.
     var tableColumns: [ColumnInfo] = []
-    /// Qualified table name (e.g. `"public"."users"`) used in generated SQL.
-    var qualifiedTableName: String = ""
+    /// Source table, when the grid is showing one. Used for generated SQL and to
+    /// sample JSON keys from the config sheet.
+    var schemaName: String = ""
+    var tableName: String = ""
+
+    /// Qualified table name (e.g. `"public"."users"`) for generated SQL.
+    private var qualifiedTableName: String {
+        "\(quoteIdentifier(schemaName)).\(quoteIdentifier(tableName))"
+    }
     /// Called with a SQL string (UPDATE or DELETE) to execute and refresh.
     var onExecuteSQL: ((String) async throws -> Void)? = nil
     /// Currently active sort column name — when provided, enables sort indicators.
@@ -1034,70 +1066,75 @@ struct ResultsGrid: View {
     @State private var scrollProxy: ScrollViewProxy? = nil
     @State private var keyboardCursor: Int? = nil
 
-    // Column resizing
+    // Column layout — order, visibility, pinning, widths and links all live in the
+    // per-table config, read from and written back to TableConfigStore.
     private let defaultColumnWidth: CGFloat = 150
-    @State private var columnWidths: [Int: CGFloat] = [:]
+    @State private var config = TableViewConfig()
     @State private var dragStartWidths: [Int: CGFloat] = [:]
-
-    // Pinned columns
-    @State private var pinnedColumns: Set<String> = []
     @State private var syncedRow: Int? = nil
+    @State private var showingColumnConfig = false
+    /// Set when a clicked cell has more than one link and the user must pick one.
+    @State private var linkChoice: LinkChoice? = nil
+
+    private func columnName(_ colIndex: Int) -> String {
+        result.columns.indices.contains(colIndex) ? result.columns[colIndex].name : ""
+    }
 
     private func columnWidth(_ colIndex: Int) -> CGFloat {
-        columnWidths[colIndex] ?? defaultColumnWidth
+        config.widths[columnName(colIndex)].map { CGFloat($0) } ?? defaultColumnWidth
     }
 
-    private func loadPersistedWidths() {
-        guard let key = columnWidthsPersistenceKey,
-              let data = UserDefaults.standard.data(forKey: key),
-              let named = try? JSONDecoder().decode([String: CGFloat].self, from: data)
-        else { return }
-        for (colIndex, col) in result.columns.enumerated() {
-            if let w = named[col.name] { columnWidths[colIndex] = w }
+    private func loadConfig() {
+        guard let configKey else {
+            config = TableViewConfig()
+            return
         }
+        config = TableConfigStore.shared.config(for: configKey)
     }
 
-    private func persistWidths() {
-        guard let key = columnWidthsPersistenceKey else { return }
-        var named: [String: CGFloat] = [:]
-        for (colIndex, col) in result.columns.enumerated() {
-            if let w = columnWidths[colIndex] { named[col.name] = w }
-        }
-        if let data = try? JSONEncoder().encode(named) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
+    private func persistConfig() {
+        guard let configKey else { return }
+        TableConfigStore.shared.save(config, for: configKey)
+        onConfigChanged?(config)
+    }
+
+    /// Expression-backed columns cannot be edited — there is no column behind the
+    /// alias for an UPDATE to target.
+    private func isDerived(_ colIndex: Int) -> Bool {
+        derivedLabels.contains(columnName(colIndex))
+    }
+
+    /// Columns in display order with hidden ones dropped. Both layouts, the header
+    /// and every row already render from an explicit index list, so ordering and
+    /// hiding fall out of changing just this.
+    private var orderedVisibleIndices: [Int] {
+        guard configKey != nil else { return Array(result.columns.indices) }
+        return config.visibleIndices(for: result.columns)
     }
 
     private var pinnedColIndices: [Int] {
-        result.columns.indices.filter { pinnedColumns.contains(result.columns[$0].name) }
+        orderedVisibleIndices.filter { config.pinned.contains(columnName($0)) }
     }
 
     private var nonPinnedColIndices: [Int] {
-        result.columns.indices.filter { !pinnedColumns.contains(result.columns[$0].name) }
+        orderedVisibleIndices.filter { !config.pinned.contains(columnName($0)) }
     }
 
     private var totalPinnedWidth: CGFloat {
         pinnedColIndices.reduce(0) { $0 + columnWidth($1) }
     }
 
-    private func loadPersistedPinnedColumns() {
-        guard let key = pinnedColumnsPersistenceKey else { return }
-        let valid = Set(result.columns.map(\.name))
-        if let names = UserDefaults.standard.stringArray(forKey: key) {
-            let cleaned = Set(names).intersection(valid)
-            pinnedColumns = cleaned
-            // Prune stale entries so they don't accumulate in UserDefaults.
-            if cleaned.count != names.count {
-                UserDefaults.standard.set(Array(cleaned), forKey: key)
-            }
-        } else {
-            pinnedColumns = []
-        }
-    }
+    /// True when the pinned/scrollable split is showing. The two layouts scroll
+    /// differently, so keyboard navigation has to drive whichever one is live.
+    private var isTwoPaneLayout: Bool { !pinnedColIndices.isEmpty }
 
-    private func persistPinnedColumns() {
-        guard let key = pinnedColumnsPersistenceKey else { return }
-        UserDefaults.standard.set(Array(pinnedColumns), forKey: key)
+    /// Everywhere a column can open. A configured target replaces the inferred ones;
+    /// otherwise the forward foreign key (the row this points at) comes first, then
+    /// every reverse reference (the rows that point back at this one).
+    private func links(forColumn name: String) -> [ColumnLink] {
+        if let configured = config.links[name] { return [configured] }
+        return foreignKeys.filter { $0.fromColumn == name }.map(ColumnLink.init)
+            + incomingReferences.filter { $0.toColumn == name }.map(ColumnLink.init)
     }
 
     // Edit-cell sheet state
@@ -1125,7 +1162,7 @@ struct ResultsGrid: View {
     var body: some View {
         GeometryReader { geo in
             Group {
-                if !pinnedColIndices.isEmpty, pinnedColumnsPersistenceKey != nil {
+                if isTwoPaneLayout {
                     twoPaneLayout(geo: geo)
                 } else {
                     singlePaneLayout(geo: geo)
@@ -1180,11 +1217,42 @@ struct ResultsGrid: View {
             keyboardCursor = nil
             syncedRow = nil
         }
-        .onChange(of: columnWidthsPersistenceKey) { _, _ in
-            columnWidths = [:]
-            pinnedColumns = []
-            loadPersistedWidths()
-            loadPersistedPinnedColumns()
+        // Loaded at the body level rather than inside a layout: which layout renders
+        // depends on the pinned set, which is itself part of the config.
+        .onAppear { loadConfig() }
+        // Reload when the grid is repointed at a different table. Only the column
+        // layout is touched — selection and scroll state belong to `result.id`.
+        .onChange(of: configKey) { _, _ in
+            loadConfig()
+        }
+        .onChange(of: configRequestID) { _, newValue in
+            if newValue != nil { showingColumnConfig = true }
+        }
+        .sheet(isPresented: $showingColumnConfig) {
+            ColumnConfigSheet(
+                columns: result.columns,
+                connectionID: connectionID,
+                schemaName: schemaName,
+                tableName: tableName,
+                foreignKeys: foreignKeys,
+                incomingReferences: incomingReferences,
+                config: $config,
+                onCommit: { persistConfig() }
+            )
+        }
+        .confirmationDialog(
+            "Open related rows",
+            isPresented: Binding(get: { linkChoice != nil }, set: { if !$0 { linkChoice = nil } }),
+            titleVisibility: .visible,
+            presenting: linkChoice
+        ) { choice in
+            ForEach(choice.links, id: \.self) { link in
+                Button("\(link.toTable) · \(link.toColumn)") {
+                    onOpenLink?(link, choice.value)
+                    linkChoice = nil
+                }
+            }
+            Button("Cancel", role: .cancel) { linkChoice = nil }
         }
     }
 
@@ -1194,7 +1262,7 @@ struct ResultsGrid: View {
     private func singlePaneLayout(geo: GeometryProxy) -> some View {
         ScrollView([.horizontal, .vertical]) {
             ScrollViewReader { proxy in
-                let allIndices = Array(result.columns.indices)
+                let allIndices = orderedVisibleIndices
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(result.rows.indices, id: \.self) { rowIndex in
@@ -1205,11 +1273,7 @@ struct ResultsGrid: View {
                     }
                 }
                 .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
-                .onAppear {
-                    scrollProxy = proxy
-                    loadPersistedWidths()
-                    loadPersistedPinnedColumns()
-                }
+                .onAppear { scrollProxy = proxy }
             }
         }
     }
@@ -1272,38 +1336,7 @@ struct ResultsGrid: View {
         let isSelected = selectedRows.contains(rowIndex)
         HStack(spacing: 0) {
             ForEach(colIndices, id: \.self) { colIndex in
-                let cell = row[colIndex]
-                cellText(cell)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .frame(width: columnWidth(colIndex), alignment: .leading)
-                    .border(Color(nsColor: .separatorColor), width: 0.5)
-                    .onTapGesture(count: 2) {
-                        if canEdit {
-                            startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell)
-                        } else {
-                            let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
-                            expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
-                        }
-                    }
-                    .contextMenu {
-                        Button("Copy Cell") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(cell.displayValue, forType: .string)
-                        }
-                        Button("View Full Value") {
-                            let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
-                            expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
-                        }
-                        if canEdit {
-                            Divider()
-                            Button("Edit Cell…") {
-                                startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell)
-                            }
-                        }
-                    }
+                dataCell(rowIndex: rowIndex, colIndex: colIndex, cell: row[colIndex])
             }
         }
         .id(rowIndex)
@@ -1343,6 +1376,62 @@ struct ResultsGrid: View {
     }
 
     @ViewBuilder
+    private func dataCell(rowIndex: Int, colIndex: Int, cell: QueryCell) -> some View {
+        let followable = followableLinks(cell: cell, colIndex: colIndex)
+        cellText(cell, isLink: followable != nil)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(width: columnWidth(colIndex), alignment: .leading)
+            .border(Color(nsColor: .separatorColor), width: 0.5)
+            .modifier(CellClickGesture(
+                isLink: followable != nil,
+                onFollow: {
+                    if let (links, value) = followable {
+                        follow(links, value: value, rowIndex: rowIndex, colIndex: colIndex)
+                    }
+                },
+                onOpen: {
+                    if canEdit && !isDerived(colIndex) {
+                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell)
+                    } else {
+                        let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
+                        expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
+                    }
+                }
+            ))
+            .onHover { inside in
+                guard followable != nil else { return }
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+            .contextMenu {
+                if let (links, value) = followable {
+                    ForEach(links, id: \.self) { link in
+                        Button("Open \(link.toTable) (\(link.toColumn))…") {
+                            onOpenLink?(link, value)
+                        }
+                    }
+                    Divider()
+                }
+                Button("Copy Cell") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(cell.displayValue, forType: .string)
+                }
+                Button("View Full Value") {
+                    let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
+                    expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
+                }
+                if canEdit && !isDerived(colIndex) {
+                    Divider()
+                    Button("Edit Cell…") {
+                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell)
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder
     private func headerRow(colIndices: [Int]) -> some View {
         HStack(spacing: 0) {
             ForEach(colIndices, id: \.self) { colIndex in
@@ -1355,13 +1444,20 @@ struct ResultsGrid: View {
     private func headerCell(colIndex: Int) -> some View {
         let col = result.columns[colIndex]
         let isActiveSort = sortColumn == col.name
-        let isPinned = pinnedColumns.contains(col.name)
+        let isPinned = config.pinned.contains(col.name)
+        let columnLinks = links(forColumn: col.name)
         ZStack(alignment: .trailing) {
             HStack(spacing: 4) {
                 Text(col.name)
                     .fontWeight(.semibold)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                if !columnLinks.isEmpty {
+                    Image(systemName: "link")
+                        .font(.caption2)
+                        .foregroundStyle(.tint)
+                        .help(columnLinks.map(\.qualifiedTarget).joined(separator: "\n"))
+                }
                 if isActiveSort {
                     Text(sortAscending ? "↑" : "↓")
                         .font(.caption)
@@ -1403,27 +1499,45 @@ struct ResultsGrid: View {
                                 dragStartWidths[colIndex] = columnWidth(colIndex)
                             }
                             let startWidth = dragStartWidths[colIndex]!
-                            columnWidths[colIndex] = max(50, startWidth + value.translation.width)
+                            config.widths[col.name] = Double(max(50, startWidth + value.translation.width))
                         }
                         .onEnded { _ in
                             dragStartWidths.removeValue(forKey: colIndex)
-                            persistWidths()
+                            persistConfig()
                         }
                 )
         }
         .contextMenu {
-            if pinnedColumnsPersistenceKey != nil {
+            if configKey != nil {
                 if isPinned {
                     Button("Unpin Column") {
-                        pinnedColumns.remove(col.name)
-                        persistPinnedColumns()
+                        config.pinned.remove(col.name)
+                        persistConfig()
                     }
                 } else {
                     Button("Pin Column") {
-                        pinnedColumns.insert(col.name)
-                        persistPinnedColumns()
+                        config.pinned.insert(col.name)
+                        persistConfig()
                     }
                 }
+
+                // Leave at least one column visible — an empty grid has no header to
+                // right-click, so there would be no way back.
+                Button("Hide Column") {
+                    config.hidden.insert(col.name)
+                    persistConfig()
+                }
+                .disabled(orderedVisibleIndices.count <= 1)
+
+                Divider()
+
+                if config.links[col.name] != nil {
+                    Button("Remove Link") {
+                        config.links.removeValue(forKey: col.name)
+                        persistConfig()
+                    }
+                }
+                Button("Configure Columns…") { showingColumnConfig = true }
             }
         }
     }
@@ -1438,6 +1552,8 @@ struct ResultsGrid: View {
     private func startEditing(rowIndex: Int, colIndex: Int, cell: QueryCell) {
         // Binary data cannot be round-tripped through a text field — skip silently.
         if case .bytes = cell { return }
+        // Defensive: an expression column has no column behind it to UPDATE.
+        if isDerived(colIndex) { return }
         editingRowIndex = rowIndex
         editingColIndex = colIndex
         editingIsNull = cell.isNull
@@ -1528,14 +1644,35 @@ struct ResultsGrid: View {
 
     // MARK: - Cell rendering
 
-    private func cellText(_ cell: QueryCell) -> Text {
+    private func cellText(_ cell: QueryCell, isLink: Bool = false) -> Text {
         if cell.isNull {
             return Text("NULL").foregroundStyle(.tertiary).italic()
         }
         if case .text(let s) = cell, s.isEmpty {
             return Text("''").foregroundStyle(.tertiary).italic()
         }
+        if isLink {
+            return Text(cell.displayValue).foregroundStyle(.tint).underline()
+        }
         return Text(cell.displayValue).foregroundStyle(.primary)
+    }
+
+    /// The links this particular cell can follow. Nil when the column has none, the
+    /// value is NULL or binary, or nothing is listening for link taps.
+    private func followableLinks(cell: QueryCell, colIndex: Int) -> ([ColumnLink], FilterValue)? {
+        guard onOpenLink != nil, let value = FilterValue(cell) else { return nil }
+        let links = links(forColumn: columnName(colIndex))
+        return links.isEmpty ? nil : (links, value)
+    }
+
+    /// One target opens directly; several — a primary key referenced by more than one
+    /// table — ask which.
+    private func follow(_ links: [ColumnLink], value: FilterValue, rowIndex: Int, colIndex: Int) {
+        if links.count == 1 {
+            onOpenLink?(links[0], value)
+        } else if links.count > 1 {
+            linkChoice = LinkChoice(id: "\(rowIndex):\(colIndex)", links: links, value: value)
+        }
     }
 
     // MARK: - Row background
@@ -1600,10 +1737,10 @@ struct ResultsGrid: View {
             lastSelectedRow = newCursor
         }
 
-        if pinnedColumns.isEmpty || pinnedColumnsPersistenceKey == nil {
-            scrollProxy?.scrollTo(newCursor, anchor: .center)
-        } else {
+        if isTwoPaneLayout {
             syncedRow = newCursor
+        } else {
+            scrollProxy?.scrollTo(newCursor, anchor: .center)
         }
     }
 
@@ -1612,10 +1749,10 @@ struct ResultsGrid: View {
         selectedRows = Set(result.rows.indices)
         lastSelectedRow = 0
         keyboardCursor = 0
-        if pinnedColumns.isEmpty || pinnedColumnsPersistenceKey == nil {
-            scrollProxy?.scrollTo(0, anchor: .top)
-        } else {
+        if isTwoPaneLayout {
             syncedRow = 0
+        } else {
+            scrollProxy?.scrollTo(0, anchor: .top)
         }
     }
 }
@@ -1682,6 +1819,29 @@ private struct EditCellSheet: View {
             }
         }
         .frame(width: 380)
+    }
+}
+
+// MARK: - Cell click handling
+
+/// Gives a cell *either* follow-on-single-click *or* open-on-double-click, never both.
+///
+/// With both attached, SwiftUI cannot resolve a single tap until the double-click
+/// interval has elapsed and no second click has arrived — so every link took a visible
+/// beat to open. Link cells therefore drop double-click; editing them is still on the
+/// context menu, which is also the only route for the cells that aren't editable.
+private struct CellClickGesture: ViewModifier {
+    let isLink: Bool
+    let onFollow: () -> Void
+    let onOpen: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isLink {
+            content.onTapGesture(count: 1, perform: onFollow)
+        } else {
+            content.onTapGesture(count: 2, perform: onOpen)
+        }
     }
 }
 

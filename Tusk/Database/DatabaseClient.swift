@@ -262,6 +262,37 @@ actor DatabaseClient {
         }
     }
 
+    /// Distinct top-level keys in a `json`/`jsonb` column, sampled from the first
+    /// 1 000 rows that hold an object. Used to offer derived columns without making
+    /// the user remember key names.
+    ///
+    /// The `jsonb_typeof` guard is load-bearing: `jsonb_object_keys` raises an error
+    /// on scalar or array JSONB, so a single such row would fail the whole query.
+    /// The LIMIT sits on the inner scan, which keeps this bounded on a large table.
+    func jsonbKeys(schema: String, table: String, column: String) async throws -> [String] {
+        let qualified = "\(quoteIdentifier(schema)).\(quoteIdentifier(table))"
+        let col = quoteIdentifier(column)
+        let result = try await query("""
+            SELECT DISTINCT k
+            FROM (
+                SELECT jsonb_object_keys(d) AS k
+                FROM (
+                    SELECT \(col)::jsonb AS d
+                    FROM \(qualified)
+                    WHERE \(col) IS NOT NULL
+                      AND jsonb_typeof(\(col)::jsonb) = 'object'
+                    LIMIT 1000
+                ) sampled
+            ) keys
+            ORDER BY k
+            """)
+
+        return result.rows.compactMap { row in
+            guard case .text(let key) = row.first else { return nil }
+            return key
+        }
+    }
+
     func tableDDL(schema: String, table: String) async throws -> String {
         let s = schema.sqlEscaped
         let t = table.sqlEscaped
@@ -560,6 +591,28 @@ actor DatabaseClient {
     func queryParameterized(prefix: String, filterParam: String, suffix: String, rowLimit: Int? = nil) async throws -> QueryResult {
         let pgQuery: PostgresQuery = "\(unescaped: prefix)\(filterParam)\(unescaped: suffix)"
         return try await executeQuery(pgQuery, rowLimit: rowLimit)
+    }
+
+    /// Executes `sql` with explicitly numbered placeholders (`$1`, `$2`, …) bound to
+    /// `values` in order, each with its natural PostgreSQL type rather than forced
+    /// through `text`. The data browser uses this to combine a link's locked filter
+    /// with the search filter, which needs two parameters in one statement.
+    ///
+    /// A bound value still has to type-check against the column it is compared with —
+    /// PostgresNIO binds a Swift `String` as the `text` OID, so a bare `"id" = $1`
+    /// fails on a uuid column. Build comparisons with `linkComparisonSQL`, which
+    /// emits the cast that makes them match.
+    func query(_ sql: String, binding values: [FilterValue], rowLimit: Int? = nil) async throws -> QueryResult {
+        var binds = PostgresBindings(capacity: values.count)
+        for value in values {
+            switch value {
+            case .text(let s):    binds.append(s)
+            case .integer(let i): binds.append(i)
+            case .double(let d):  binds.append(d)
+            case .bool(let b):    binds.append(b)
+            }
+        }
+        return try await executeQuery(PostgresQuery(unsafeSQL: sql, binds: binds), rowLimit: rowLimit)
     }
 
     private func executeQuery(_ pgQuery: PostgresQuery, rowLimit: Int? = nil) async throws -> QueryResult {

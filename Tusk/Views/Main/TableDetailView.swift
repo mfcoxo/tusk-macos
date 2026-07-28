@@ -7,17 +7,50 @@ struct TableDetailView: View {
     let tableName: String
     var isView: Bool = false
     var isReadOnly: Bool = false
+    /// Set while a followed column link is narrowing this tab — constrains the data
+    /// browser to the matching rows and is surfaced there as a removable chip. Owned by
+    /// `AppState`, so it can be replaced by a later link without a new tab.
+    var lockedFilter: LockedFilter? = nil
+    var onClearLockedFilter: () -> Void = {}
 
     @Environment(AppState.self) private var appState
     @AppStorage("tusk.content.fontSize")   private var contentFontSize   = 13.0
     @AppStorage("tusk.content.fontDesign") private var contentFontDesign: TuskFontDesign = .sansSerif
 
-    enum Tab { case columns, keys, relations, indexes, triggers, ddl, data }
+    enum Tab { case data, columns, keys, relations, indexes, triggers, ddl }
 
-    @State private var selectedTab: Tab = .columns
+    /// `initialTab` seeds `selectedTab` once, at construction — link-opened tabs land
+    /// on Data rather than Columns. A custom init is the only way to feed a property
+    /// into `@State`'s initial value.
+    init(
+        client: DatabaseClient,
+        connectionID: UUID,
+        schemaName: String,
+        tableName: String,
+        isView: Bool = false,
+        isReadOnly: Bool = false,
+        initialTab: Tab = .data,
+        lockedFilter: LockedFilter? = nil,
+        onClearLockedFilter: @escaping () -> Void = {}
+    ) {
+        self.client = client
+        self.connectionID = connectionID
+        self.schemaName = schemaName
+        self.tableName = tableName
+        self.isView = isView
+        self.isReadOnly = isReadOnly
+        self.lockedFilter = lockedFilter
+        self.onClearLockedFilter = onClearLockedFilter
+        _selectedTab = State(initialValue: initialTab)
+    }
+
+    @State private var selectedTab: Tab
     @State private var selectedColumnIDs: Set<String> = []
     @State private var columns: [ColumnInfo] = []
     @State private var foreignKeys: [ForeignKeyInfo] = []
+    /// Foreign keys elsewhere pointing at this table — the reverse direction, which
+    /// is what makes one-to-many links (`id` → `child.parent_id`) work.
+    @State private var incomingReferences: [IncomingReference] = []
     @State private var isLoadingMeta = false
     @State private var dataState = DataBrowserState()
     @State private var indexes: [IndexInfo] = []
@@ -48,6 +81,7 @@ struct TableDetailView: View {
         .onChange(of: schemaName + "." + tableName) { _, _ in
             columns = []
             foreignKeys = []
+            incomingReferences = []
             dataState.loadTask?.cancel()
             dataState.filterDebounceTask?.cancel()
             dataState.result = nil
@@ -109,13 +143,13 @@ struct TableDetailView: View {
 
     private var tabPicker: some View {
         HStack(spacing: 2) {
+            tabSegment("Data", for: .data)
             tabSegment("Columns", for: .columns)
             tabSegment("Foreign Keys", for: .keys)
             tabSegment("Relations", for: .relations)
             tabSegment("Indexes", for: .indexes)
             tabSegment("Triggers", for: .triggers)
             tabSegment("DDL", for: .ddl)
-            tabSegment("Data", for: .data)
             Spacer()
         }
         .padding(.horizontal, 14)
@@ -144,7 +178,28 @@ struct TableDetailView: View {
     private var content: some View {
         switch selectedTab {
         case .data:
-            DataBrowserView(client: client, connectionID: connectionID, schemaName: schemaName, tableName: tableName, isView: isView, isReadOnly: isReadOnly, columns: columns, state: dataState)
+            DataBrowserView(
+                client: client,
+                connectionID: connectionID,
+                schemaName: schemaName,
+                tableName: tableName,
+                isView: isView,
+                isReadOnly: isReadOnly,
+                columns: columns,
+                foreignKeys: foreignKeys,
+                incomingReferences: incomingReferences,
+                lockedFilter: lockedFilter,
+                onClearLockedFilter: onClearLockedFilter,
+                onOpenLink: { link, value in
+                    appState.openOrActivateTableTab(
+                        connectionID: connectionID,
+                        schema: link.toSchema,
+                        tableName: link.toTable,
+                        lockedFilter: LockedFilter(column: link.toColumn, value: value)
+                    )
+                },
+                state: dataState
+            )
         case .columns:
             columnsTab
         case .keys:
@@ -604,8 +659,10 @@ struct TableDetailView: View {
         // Use the AppState column cache so repeat opens are instant (#214)
         async let cols = try? await appState.cachedColumns(connectionID: connectionID, schema: schemaName, table: tableName, using: client)
         async let fks  = try? await client.foreignKeys(schema: schemaName, table: tableName)
-        columns     = await cols ?? []
-        foreignKeys = await fks  ?? []
+        async let refs = try? await client.incomingReferences(schema: schemaName, table: tableName)
+        columns            = await cols ?? []
+        foreignKeys        = await fks  ?? []
+        incomingReferences = await refs ?? []
         isLoadingMeta = false
     }
 
