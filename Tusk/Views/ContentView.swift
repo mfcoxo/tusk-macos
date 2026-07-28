@@ -239,6 +239,9 @@ private struct DetailTabItem: View {
                         .frame(height: 2)
                 }
             }
+            // Without this a plain button only hit-tests its text, leaving the
+            // padding above and below the label dead.
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(tooltip)

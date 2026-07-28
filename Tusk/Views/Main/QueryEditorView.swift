@@ -1513,6 +1513,10 @@ struct ResultsGrid: View {
             .padding(.vertical, cellVerticalPadding)
             .frame(width: columnWidth(colIndex), alignment: .leading)
             .border(Color(nsColor: .separatorColor), width: 0.5)
+            // Without this a cell only hit-tests its glyphs, so double-click, hover
+            // and right-click all miss the padding and the empty space after a short
+            // value — most of the cell, for most values.
+            .contentShape(Rectangle())
             .modifier(CellClickGesture(
                 isLink: followable != nil,
                 onFollow: {
@@ -1731,6 +1735,11 @@ struct ResultsGrid: View {
     private var editingColName: String {
         guard let c = editingColIndex, c < result.columns.count else { return "" }
         return result.columns[c].name
+    }
+
+    private var editingColDataType: String {
+        guard let c = editingColIndex, c < result.columns.count else { return "" }
+        return result.columns[c].dataType
     }
 
     /// Opens the editor for a cell. `preferInline` asks for editing in place, which

@@ -142,7 +142,9 @@ struct TableDetailView: View {
     // MARK: - Tab picker
 
     private var tabPicker: some View {
-        HStack(spacing: 2) {
+        // spacing 0: each segment carries its own 1pt horizontal padding inside its
+        // hit area, so the pills still look separated but no gap between them is dead.
+        HStack(spacing: 0) {
             tabSegment("Data", for: .data)
             tabSegment("Columns", for: .columns)
             tabSegment("Foreign Keys", for: .keys)
@@ -153,7 +155,8 @@ struct TableDetailView: View {
             Spacer()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 5)
+        // No vertical padding here — each segment supplies it inside its own hit
+        // area, so the full row height is clickable rather than just the pill.
         .background(.bar)
     }
 
@@ -168,6 +171,14 @@ struct TableDetailView: View {
                     in: RoundedRectangle(cornerRadius: 5)
                 )
                 .foregroundStyle(selectedTab == tab ? .primary : .secondary)
+                // Padding outside the pill's background, so the hit area fills the
+                // row's full height — otherwise the band above and below each pill
+                // belongs to no button and clicks there do nothing. The
+                // contentShape is what makes a plain button hit-test its padding
+                // at all rather than just its text.
+                .padding(.vertical, 5)
+                .padding(.horizontal, 1)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
