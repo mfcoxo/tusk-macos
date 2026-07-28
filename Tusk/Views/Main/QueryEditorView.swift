@@ -1096,10 +1096,17 @@ struct ResultsGrid: View {
         guard let configKey else { return }
         TableConfigStore.shared.save(config, for: configKey)
 
+        // Shared copies rewrite same-schema links to relative — see `sharedCopy`.
         if config.applyToAllSchemasWithSameName, let connectionID {
-            var nameOnlyConfig = config
-            nameOnlyConfig.applyToAllSchemasWithSameName = false
-            TableConfigStore.shared.saveNameOnly(nameOnlyConfig, connectionID: connectionID, table: tableName)
+            TableConfigStore.shared.saveNameOnly(
+                config.sharedCopy(sourceSchema: schemaName), connectionID: connectionID, table: tableName
+            )
+        }
+
+        if config.applyToAllConnectionsWithSameName {
+            TableConfigStore.shared.saveGlobalNameOnly(
+                config.sharedCopy(sourceSchema: schemaName), table: tableName
+            )
         }
 
         onConfigChanged?(config)
