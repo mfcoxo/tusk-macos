@@ -420,9 +420,26 @@ struct DataBrowserView: View {
         // dead space on both sides. The label truncates under pressure instead.
     }
 
+    /// The real total, for the case where it is already on screen: an unfiltered first
+    /// page that came back short holds the entire table, so there is nothing to
+    /// estimate. `reltuples` is only as fresh as the last ANALYZE, and on a small or
+    /// newly-written table it is routinely wrong by more than the table's own size.
+    private var exactTotalIfKnown: Int? {
+        guard !hasActiveConstraints,
+              state.offset == 0,
+              let result = state.result,
+              result.rows.count < effectivePageSize
+        else { return nil }
+        return result.rows.count
+    }
+
     @ViewBuilder
     private var rowCountView: some View {
-        if let total = state.estimatedRowCount {
+        if let exact = exactTotalIfKnown {
+            Text("\(exact.formatted()) rows")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else if let total = state.estimatedRowCount {
             Group {
                 if hasActiveConstraints {
                     if state.isLoadingFilteredCount {
@@ -458,6 +475,12 @@ struct DataBrowserView: View {
         state.loadTask = Task { await load() }
     }
 
+    /// True when anything narrows the result — a link's locked filter, the search
+    /// box, or both. Decides whether an exact count is worth running.
+    private var hasActiveConstraints: Bool {
+        lockedFilter != nil || !state.filterText.isEmpty
+    }
+
     /// Columns and row cells with the derived ones stripped, kept positionally
     /// aligned. Derived columns are expressions, not real columns, so an INSERT
     /// naming them would not be valid SQL — CSV and JSON exports keep them, since
@@ -478,12 +501,6 @@ struct DataBrowserView: View {
         guard !state.appliedDerived.isEmpty else { return "*" }
         let extras = state.appliedDerived.map { "\($0.expression) AS \(quoteIdentifier($0.label))" }
         return (["*"] + extras).joined(separator: ", ")
-    }
-
-    /// True when anything narrows the result — a link's locked filter, the search
-    /// box, or both. Decides whether an exact count is worth running.
-    private var hasActiveConstraints: Bool {
-        lockedFilter != nil || !state.filterText.isEmpty
     }
 
     /// WHERE clause shared by the row load and the exact count, together with the
