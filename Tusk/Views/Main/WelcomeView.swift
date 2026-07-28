@@ -40,7 +40,7 @@ struct WelcomeView: View {
                     .foregroundStyle(.secondary)
                     .font(.system(size: contentFontSize, design: contentFontDesign.design))
 
-                VStack(spacing: 8) {
+                Grid(horizontalSpacing: 12, verticalSpacing: 8) {
                     shortcutRow("⌘T", "New query tab")
                     shortcutRow("⌘↵", "Run query")
                     shortcutRow("⇧⌘↵", "Run current query")
@@ -53,7 +53,7 @@ struct WelcomeView: View {
                     .foregroundStyle(.secondary)
                     .font(.system(size: contentFontSize, design: contentFontDesign.design))
 
-                VStack(spacing: 8) {
+                Grid(horizontalSpacing: 12, verticalSpacing: 8) {
                     shortcutRow("⇧⌘N", "New connection")
                     shortcutRow("⌘T", "New query tab")
                     shortcutRow("⌘↵", "Run query")
@@ -79,18 +79,25 @@ struct WelcomeView: View {
     }
 
     private func shortcutRow(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 12) {
-            Text(key)
+        GridRow {
+            Text(spacedKey(key))
                 .font(.system(size: contentFontSize - 1, weight: .medium, design: .monospaced))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
-                .frame(width: contentFontSize * 7, alignment: .center)
+                .gridColumnAlignment(.center)
             Text(label)
                 .font(.system(size: contentFontSize, design: contentFontDesign.design))
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .gridColumnAlignment(.leading)
         }
-        .frame(width: contentFontSize * 21)
+    }
+
+    /// "⇧⌘↵" reads as "⇧ ⌘ ↵" so each key stands apart, leaving the " / "
+    /// between alternate shortcuts as a separator rather than another glyph.
+    private func spacedKey(_ key: String) -> String {
+        key.components(separatedBy: " / ")
+            .map { $0.map(String.init).joined(separator: " ") }
+            .joined(separator: "  /  ")
     }
 }
