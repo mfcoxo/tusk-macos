@@ -21,6 +21,19 @@ struct QueryColumn: Identifiable, Sendable {
     let dataType: String
 }
 
+/// PostgreSQL's own system columns, which the data browser selects for a table that
+/// has no primary key so that an edit can still name exactly one row.
+///
+/// `ctid` is where the row version physically sits, and on its own it is not enough to
+/// write against: a vacuum can hand the same slot to a different row, and an UPDATE
+/// keyed on it alone would land on that stranger. `xmin` is the transaction that wrote
+/// the version, so the pair together either match the row that was read or match
+/// nothing at all.
+///
+/// They are not the table's data. Everywhere a person sees columns — the grid, the
+/// column config, every copy and export — leaves them out.
+let postgresSystemColumns: Set<String> = ["ctid", "xmin"]
+
 // MARK: - Cell value
 
 enum QueryCell: Sendable {
