@@ -395,6 +395,13 @@ struct DataBrowserView: View {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.leading, 2)
+
+                Button { cancelLoad() } label: {
+                    Image(systemName: "stop.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Cancel query")
             }
 
             Spacer()
@@ -649,6 +656,24 @@ struct DataBrowserView: View {
     /// box, or both. Decides whether an exact count is worth running.
     private var hasActiveConstraints: Bool {
         lockedFilter != nil || !state.filterText.isEmpty
+    }
+
+    /// Calls off everything this browser has in flight.
+    ///
+    /// Cancelling the tasks alone only throws the results away — the scan carries on
+    /// server-side, and because the connection runs one query at a time every later
+    /// query queues behind it. `pg_cancel_backend` over a second connection is what
+    /// actually gives the connection back.
+    private func cancelLoad() {
+        state.filterDebounceTask?.cancel()
+        state.loadTask?.cancel()
+        state.countTask?.cancel()
+        state.totalCountTask?.cancel()
+        // `load()` clears these on its way out, but only when it was not cancelled.
+        state.isLoading = false
+        state.isLoadingFilteredCount = false
+        state.isResolvingTotal = false
+        Task { await client.cancelCurrentQuery() }
     }
 
     /// Columns and row cells with the derived ones stripped, kept positionally
