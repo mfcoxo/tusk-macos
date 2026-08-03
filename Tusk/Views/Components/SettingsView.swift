@@ -87,6 +87,8 @@ private struct GeneralSettings: View {
     @AppStorage("tusk.session.restoreConnections") private var restoreConnections = true
     @AppStorage("tusk.session.restoreTabs")        private var restoreTabs        = true
     @AppStorage("tusk.dataBrowser.pageSize")       private var dataBrowserPageSize = 1_000
+    @AppStorage("tusk.dataBrowser.filterAsYouType")       private var filterAsYouType       = true
+    @AppStorage("tusk.dataBrowser.allowAllColumnsFilter") private var allowAllColumnsFilter = true
 
     var body: some View {
         Form {
@@ -112,6 +114,18 @@ private struct GeneralSettings: View {
                     Text("1 000").tag(1_000)
                     Text("5 000").tag(5_000)
                 }
+
+                Toggle("Filter as you type", isOn: $filterAsYouType)
+                Text("Runs the filter shortly after you stop typing. On a large table every pause starts another query, and the one already running keeps the connection to itself until it finishes. Turn this off to filter only when you press Return.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Toggle("Offer “All columns” filtering", isOn: $allowAllColumnsFilter)
+                Text("Filtering every column at once casts the whole row to text, which no index can answer — PostgreSQL reads the table end to end. Turn this off to always filter one named column.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section {

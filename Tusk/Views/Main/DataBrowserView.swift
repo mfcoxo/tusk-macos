@@ -67,6 +67,8 @@ struct DataBrowserView: View {
     @AppStorage("tusk.tableDetail.showTabs") private var showTableTabs = false
     private static let allowedPageSizes = [50, 100, 500, 1_000, 5_000]
     private var effectivePageSize: Int { Self.allowedPageSizes.contains(pageSize) ? pageSize : 1_000 }
+    @AppStorage("tusk.dataBrowser.filterAsYouType")      private var filterAsYouType      = true
+    @AppStorage("tusk.dataBrowser.allowAllColumnsFilter") private var allowAllColumnsFilter = true
 
     @State private var sortColumn: String? = nil
     @State private var sortAscending = true
@@ -203,6 +205,9 @@ struct DataBrowserView: View {
         .onChange(of: schemaName + "." + tableName) { _, _ in
             state.offset = 0
             state.filterColumn = nil
+            // Two tables can carry the same column names, in which case the list never
+            // changes and the fallback above never fires — so ask for it here too.
+            requireFilterColumn()
             state.estimatedRowCount = nil
             state.filteredRowCount = nil
             state.exactTotalRowCount = nil
@@ -278,7 +283,9 @@ struct DataBrowserView: View {
             Spacer()
 
             Picker("Column", selection: $state.filterColumn) {
-                Text("All columns").tag(nil as String?)
+                if allowAllColumnsFilter {
+                    Text("All columns").tag(nil as String?)
+                }
                 ForEach(columns, id: \.name) { col in
                     Text(col.name).tag(col.name as String?)
                 }
@@ -289,7 +296,14 @@ struct DataBrowserView: View {
             .pickerStyle(.menu)
             .labelsHidden()
             .frame(width: 110)
-            .help("Filter on a specific column, or all columns")
+            .help(allowAllColumnsFilter
+                  ? "Filter on a specific column, or all columns"
+                  : "Filter on a specific column. Turn on all-columns filtering in Settings to search the whole row.")
+            .onChange(of: allowAllColumnsFilter, initial: true) { _, _ in requireFilterColumn() }
+            // The column list arrives after the first layout, so the fallback has to
+            // wait for it — until then there is no column to fall back to. Keyed on the
+            // names rather than the count, which two different tables can share.
+            .onChange(of: columns.map(\.name)) { _, _ in requireFilterColumn() }
             .onChange(of: state.filterColumn) { _, _ in
                 guard !state.filterText.isEmpty else { return }
                 state.offset = 0
@@ -305,7 +319,10 @@ struct DataBrowserView: View {
                     text: $state.filterText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
-                    .help("Filters using PostgreSQL ILIKE. Use % as a wildcard (e.g. %smith%).")
+                    .help(filterAsYouType
+                          ? "Filters using PostgreSQL ILIKE. Use % as a wildcard (e.g. %smith%)."
+                          : "Filters using PostgreSQL ILIKE. Use % as a wildcard (e.g. %smith%). Press Return to apply.")
+                    .onSubmit { applyFilter(afterTypingPause: false) }
                 if state.isLoading && !state.filterText.isEmpty {
                     ProgressView()
                         .controlSize(.mini)
@@ -323,18 +340,11 @@ struct DataBrowserView: View {
             }
             .frame(width: 220)
             .onChange(of: state.filterText) { _, newValue in
-                // Cancel any in-flight count whenever filter changes — stale results must not overwrite the new filter's count
-                state.countTask?.cancel()
-                state.filteredRowCount = nil
-                state.isLoadingFilteredCount = false
-                state.filterDebounceTask?.cancel()
-                state.filterDebounceTask = Task {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    guard !Task.isCancelled else { return }
-                    state.offset = 0
-                    triggerLoad()
-                    if !state.filterText.isEmpty { triggerFilteredCount() }
-                }
+                // Emptying the box always applies at once, however the setting stands:
+                // dropping the filter only widens the result, and leaving the old rows
+                // up against an empty box reads as a bug.
+                guard filterAsYouType || newValue.isEmpty else { return }
+                applyFilter(afterTypingPause: true)
             }
 
             Button {
@@ -629,6 +639,33 @@ struct DataBrowserView: View {
     /// box, or both. Decides whether an exact count is worth running.
     private var hasActiveConstraints: Bool {
         lockedFilter != nil || !state.filterText.isEmpty
+    }
+
+    /// Re-runs the query for whatever is in the filter box. The typing pause is what
+    /// keeps each keystroke from launching a scan of its own; Return has already said
+    /// the text is finished, so it skips the wait.
+    private func applyFilter(afterTypingPause: Bool) {
+        // A count from the previous filter must not land on the new one.
+        state.countTask?.cancel()
+        state.filteredRowCount = nil
+        state.isLoadingFilteredCount = false
+        state.filterDebounceTask?.cancel()
+        state.filterDebounceTask = Task {
+            if afterTypingPause {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            }
+            state.offset = 0
+            triggerLoad()
+            if !state.filterText.isEmpty { triggerFilteredCount() }
+        }
+    }
+
+    /// With all-columns filtering turned off the filter has to name a column, so a
+    /// browser that opened on "All columns" moves to the first one.
+    private func requireFilterColumn() {
+        guard !allowAllColumnsFilter, state.filterColumn == nil else { return }
+        state.filterColumn = columns.first?.name
     }
 
     /// Columns and row cells with the derived ones stripped, kept positionally
