@@ -1067,6 +1067,10 @@ struct ResultsGrid: View {
     @AppStorage("tusk.content.fontDesign") private var contentFontDesign: TuskFontDesign = .sansSerif
     @State private var scrollProxy: ScrollViewProxy? = nil
     @State private var keyboardCursor: Int? = nil
+    /// The cell ⌘C copies — a single-cell cursor set by clicking a cell, kept apart
+    /// from the row selection. It copies the whole value even when the column is too
+    /// narrow to show it, so a copy is never just the truncated text.
+    @State private var cellCursor: CellCursor? = nil
 
     // Column layout — order, visibility, pinning, widths and links all live in the
     // per-table config, read from and written back to TableConfigStore.
@@ -1099,6 +1103,13 @@ struct ResultsGrid: View {
         /// lets a new drag be told apart from a continuing one.
         let startLocation: CGPoint
         let startWidth: CGFloat
+    }
+
+    /// Points at one cell by row and column. Equatable so a cell can ask whether it is
+    /// the one under the cursor.
+    private struct CellCursor: Equatable {
+        let rowIndex: Int
+        let colIndex: Int
     }
     @State private var syncedRow: Int? = nil
     @State private var showingColumnConfig = false
@@ -1319,6 +1330,10 @@ struct ResultsGrid: View {
                 handleSelectAll()
                 return .handled
             }
+            .onKeyPress(keys: [.init("c")], phases: .down) { press in
+                guard !editingInline, press.modifiers.contains(.command) else { return .ignored }
+                return copyCellCursor() ? .handled : .ignored
+            }
         }
         .background(Color(nsColor: .textBackgroundColor))
         .sheet(item: $expandedCell) { content in
@@ -1360,6 +1375,7 @@ struct ResultsGrid: View {
             selectedRows.removeAll()
             lastSelectedRow = nil
             keyboardCursor = nil
+            cellCursor = nil
             // A new result is a new set of rows under the same scroll offset. The grid
             // is no longer torn down and rebuilt between loads — that teardown is what
             // used to put the view back at the top — so the next page has to be scrolled
@@ -1546,6 +1562,7 @@ struct ResultsGrid: View {
     @ViewBuilder
     private func dataCell(rowIndex: Int, colIndex: Int, cell: QueryCell) -> some View {
         let followable = followableLinks(cell: cell, colIndex: colIndex)
+        let isCursor = cellCursor?.rowIndex == rowIndex && cellCursor?.colIndex == colIndex
         cellText(cell, isLink: followable != nil)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -1553,10 +1570,31 @@ struct ResultsGrid: View {
             .padding(.vertical, cellVerticalPadding)
             .frame(width: columnWidth(colIndex), alignment: .leading)
             .border(Color(nsColor: .separatorColor), width: 0.5)
+            // The cell under the copy cursor gets an accent outline, like the active
+            // cell in a spreadsheet, so it is clear what ⌘C will copy.
+            .overlay {
+                if isCursor {
+                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
             // Without this a cell only hit-tests its glyphs, so double-click, hover
             // and right-click all miss the padding and the empty space after a short
             // value — most of the cell, for most values.
             .contentShape(Rectangle())
+            // A plain click puts the copy cursor on this cell. It runs alongside the
+            // row's own click, which selects the row, and the double-click below — a
+            // click is a zero-distance drag, so this reads the press without taking it.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0).onChanged { value in
+                    guard value.translation == .zero else { return }
+                    guard !NSEvent.modifierFlags.contains(.control) else { return }
+                    // A click inside the row being edited belongs to the field, same as
+                    // the row's own gesture leaves it alone.
+                    if editingInline && editingRowIndex == rowIndex { return }
+                    isFocused = true
+                    cellCursor = CellCursor(rowIndex: rowIndex, colIndex: colIndex)
+                }
+            )
             .modifier(CellClickGesture(
                 isLink: followable != nil,
                 onFollow: {
@@ -2011,6 +2049,11 @@ struct ResultsGrid: View {
 
         let newCursor = max(0, min(lastRow, currentCursor + delta))
         keyboardCursor = newCursor
+        // Carry the copy cursor along, keeping its column, so ⌘C after arrow-navigating
+        // copies the matching cell in the row now under the keyboard.
+        if let cursor = cellCursor {
+            cellCursor = CellCursor(rowIndex: newCursor, colIndex: cursor.colIndex)
+        }
 
         if shift, let anchor = lastSelectedRow {
             selectedRows = Set(min(anchor, newCursor)...max(anchor, newCursor))
@@ -2036,6 +2079,19 @@ struct ResultsGrid: View {
         } else {
             scrollProxy?.scrollTo(0, anchor: .top)
         }
+    }
+
+    /// Copies the value under the cell cursor. Returns false when nothing is under it —
+    /// no cell has been clicked — so ⌘C can fall through instead of copying nothing.
+    private func copyCellCursor() -> Bool {
+        guard let cursor = cellCursor,
+              result.rows.indices.contains(cursor.rowIndex),
+              result.rows[cursor.rowIndex].indices.contains(cursor.colIndex)
+        else { return false }
+        let cell = result.rows[cursor.rowIndex][cursor.colIndex]
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(cell.displayValue, forType: .string)
+        return true
     }
 }
 
