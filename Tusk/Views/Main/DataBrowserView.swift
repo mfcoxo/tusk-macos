@@ -67,6 +67,8 @@ struct DataBrowserView: View {
     @AppStorage("tusk.tableDetail.showTabs") private var showTableTabs = false
     private static let allowedPageSizes = [50, 100, 500, 1_000, 5_000]
     private var effectivePageSize: Int { Self.allowedPageSizes.contains(pageSize) ? pageSize : 1_000 }
+    @AppStorage("tusk.dataBrowser.filterAsYouType")      private var filterAsYouType      = true
+    @AppStorage("tusk.dataBrowser.allowAllColumnsFilter") private var allowAllColumnsFilter = true
 
     @State private var sortColumn: String? = nil
     @State private var sortAscending = true
@@ -215,6 +217,9 @@ struct DataBrowserView: View {
             state.result = nil
             state.offset = 0
             state.filterColumn = nil
+            // Two tables can carry the same column names, in which case the list never
+            // changes and the fallback above never fires — so ask for it here too.
+            requireFilterColumn()
             state.estimatedRowCount = nil
             state.filteredRowCount = nil
             state.exactTotalRowCount = nil
@@ -245,7 +250,9 @@ struct DataBrowserView: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            if !isView && !isReadOnly && columns.contains(where: { $0.isPrimaryKey }) {
+            // An INSERT names its own columns and needs no way back to the row it
+            // wrote, so unlike an edit it asks nothing of the primary key.
+            if !isView && !isReadOnly {
                 Button {
                     showingInsertSheet = true
                 } label: {
@@ -281,6 +288,8 @@ struct DataBrowserView: View {
                   ? "Hide the table tabs"
                   : "Show the table tabs — Columns, Foreign Keys, Relations, Indexes, Triggers, DDL")
 
+            editingHint
+
             if let locked = lockedFilter {
                 lockedFilterChip(locked)
             }
@@ -290,7 +299,9 @@ struct DataBrowserView: View {
             Spacer()
 
             Picker("Column", selection: $state.filterColumn) {
-                Text("All columns").tag(nil as String?)
+                if allowAllColumnsFilter {
+                    Text("All columns").tag(nil as String?)
+                }
                 ForEach(columns, id: \.name) { col in
                     Text(col.name).tag(col.name as String?)
                 }
@@ -301,7 +312,14 @@ struct DataBrowserView: View {
             .pickerStyle(.menu)
             .labelsHidden()
             .frame(width: 110)
-            .help("Filter on a specific column, or all columns")
+            .help(allowAllColumnsFilter
+                  ? "Filter on a specific column, or all columns"
+                  : "Filter on a specific column. Turn on all-columns filtering in Settings to search the whole row.")
+            .onChange(of: allowAllColumnsFilter, initial: true) { _, _ in requireFilterColumn() }
+            // The column list arrives after the first layout, so the fallback has to
+            // wait for it — until then there is no column to fall back to. Keyed on the
+            // names rather than the count, which two different tables can share.
+            .onChange(of: columns.map(\.name)) { _, _ in requireFilterColumn() }
             .onChange(of: state.filterColumn) { _, _ in
                 guard !state.filterText.isEmpty else { return }
                 state.offset = 0
@@ -317,7 +335,10 @@ struct DataBrowserView: View {
                     text: $state.filterText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
-                    .help("Filters using PostgreSQL ILIKE. Use % as a wildcard (e.g. %smith%).")
+                    .help(filterAsYouType
+                          ? "Filters using PostgreSQL ILIKE. Use % as a wildcard (e.g. %smith%)."
+                          : "Filters using PostgreSQL ILIKE. Use % as a wildcard (e.g. %smith%). Press Return to apply.")
+                    .onSubmit { applyFilter(afterTypingPause: false) }
                 if state.isLoading && !state.filterText.isEmpty {
                     ProgressView()
                         .controlSize(.mini)
@@ -335,18 +356,11 @@ struct DataBrowserView: View {
             }
             .frame(width: 220)
             .onChange(of: state.filterText) { _, newValue in
-                // Cancel any in-flight count whenever filter changes — stale results must not overwrite the new filter's count
-                state.countTask?.cancel()
-                state.filteredRowCount = nil
-                state.isLoadingFilteredCount = false
-                state.filterDebounceTask?.cancel()
-                state.filterDebounceTask = Task {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    guard !Task.isCancelled else { return }
-                    state.offset = 0
-                    triggerLoad()
-                    if !state.filterText.isEmpty { triggerFilteredCount() }
-                }
+                // Emptying the box always applies at once, however the setting stands:
+                // dropping the filter only widens the result, and leaving the old rows
+                // up against an empty box reads as a bug.
+                guard filterAsYouType || newValue.isEmpty else { return }
+                applyFilter(afterTypingPause: true)
             }
 
             Button {
@@ -449,7 +463,8 @@ struct DataBrowserView: View {
                 help: "Copy all rows as CSV",
                 confirmation: "Copied!"
             ) { done in
-                copyRowsAsCSV(columns: result.columns, rows: result.rows, completion: done)
+                let (cols, rows) = withoutSystemColumns(columns: result.columns, rows: result.rows)
+                copyRowsAsCSV(columns: cols, rows: rows, completion: done)
             },
             ResultAction(
                 id: "copy-json",
@@ -458,7 +473,8 @@ struct DataBrowserView: View {
                 help: "Copy all rows as JSON",
                 confirmation: "Copied!"
             ) { done in
-                copyRowsAsJSON(columns: result.columns, rows: result.rows, completion: done)
+                let (cols, rows) = withoutSystemColumns(columns: result.columns, rows: result.rows)
+                copyRowsAsJSON(columns: cols, rows: rows, completion: done)
             },
             ResultAction(
                 id: "export-csv",
@@ -528,6 +544,41 @@ struct DataBrowserView: View {
 
     /// Shows which link opened this tab, and lets the constraint be dropped to widen
     /// out to the whole table without closing the tab.
+    /// Says why this table does not edit the ordinary way. Editing was simply absent
+    /// before, with nothing on screen to say which of the three reasons was in play.
+    /// Nothing shows for a plain table with a key — there is nothing to explain.
+    @ViewBuilder
+    private var editingHint: some View {
+        if isReadOnly {
+            // The same lock the sidebar puts on the connection.
+            editingHintIcon(
+                "lock.fill",
+                "This connection is read-only. Nothing on it can be edited."
+            )
+        } else if isView {
+            editingHintIcon(
+                "eye",
+                "This is a view, not a table. Views can't be edited."
+            )
+        } else if !columns.contains(where: { $0.isPrimaryKey }) {
+            editingHintIcon(
+                "key.slash",
+                """
+                This table has no primary key. Rows are matched on where they sit \
+                (ctid) and the transaction that wrote them (xmin), so an edit is \
+                refused rather than applied if the row has changed since it loaded.
+                """
+            )
+        }
+    }
+
+    private func editingHintIcon(_ systemImage: String, _ explanation: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .help(explanation)
+    }
+
     private func lockedFilterChip(_ locked: LockedFilter) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "link")
@@ -664,6 +715,33 @@ struct DataBrowserView: View {
         lockedFilter != nil || !state.filterText.isEmpty
     }
 
+    /// Re-runs the query for whatever is in the filter box. The typing pause is what
+    /// keeps each keystroke from launching a scan of its own; Return has already said
+    /// the text is finished, so it skips the wait.
+    private func applyFilter(afterTypingPause: Bool) {
+        // A count from the previous filter must not land on the new one.
+        state.countTask?.cancel()
+        state.filteredRowCount = nil
+        state.isLoadingFilteredCount = false
+        state.filterDebounceTask?.cancel()
+        state.filterDebounceTask = Task {
+            if afterTypingPause {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            }
+            state.offset = 0
+            triggerLoad()
+            if !state.filterText.isEmpty { triggerFilteredCount() }
+        }
+    }
+
+    /// With all-columns filtering turned off the filter has to name a column, so a
+    /// browser that opened on "All columns" moves to the first one.
+    private func requireFilterColumn() {
+        guard !allowAllColumnsFilter, state.filterColumn == nil else { return }
+        state.filterColumn = columns.first?.name
+    }
+
     /// Anything of this browser's still running on the connection. The page, the count
     /// under the current filter, and the on-demand total are separate queries that
     /// finish at their own pace, and any one of them can be the one holding the line.
@@ -689,26 +767,51 @@ struct DataBrowserView: View {
         Task { await client.cancelCurrentQuery() }
     }
 
-    /// Columns and row cells with the derived ones stripped, kept positionally
-    /// aligned. Derived columns are expressions, not real columns, so an INSERT
-    /// naming them would not be valid SQL — CSV and JSON exports keep them, since
-    /// there the user asked to see exactly what is on screen.
-    private func withoutDerived(columns: [QueryColumn], rows: [[QueryCell]]) -> ([QueryColumn], [[QueryCell]]) {
-        let derivedLabels = Set(state.appliedDerived.map(\.label))
-        guard !derivedLabels.isEmpty else { return (columns, rows) }
-        let keep = columns.indices.filter { !derivedLabels.contains(columns[$0].name) }
+    /// Drops the named columns from a result, keeping columns and cells aligned.
+    private func dropping(_ names: Set<String>, columns: [QueryColumn], rows: [[QueryCell]]) -> ([QueryColumn], [[QueryCell]]) {
+        guard !names.isEmpty else { return (columns, rows) }
+        let keep = columns.indices.filter { !names.contains(columns[$0].name) }
+        guard keep.count != columns.count else { return (columns, rows) }
         return (
             keep.map { columns[$0] },
             rows.map { row in keep.compactMap { row.indices.contains($0) ? row[$0] : nil } }
         )
     }
 
+    /// Columns and row cells with the derived ones stripped. Derived columns are
+    /// expressions, not real columns, so an INSERT naming them would not be valid SQL —
+    /// CSV and JSON exports keep them, since there the user asked to see exactly what
+    /// is on screen. The system columns go in every case; nobody asked to see ctid.
+    private func withoutDerived(columns: [QueryColumn], rows: [[QueryCell]]) -> ([QueryColumn], [[QueryCell]]) {
+        let (cols, rs) = withoutSystemColumns(columns: columns, rows: rows)
+        return dropping(Set(state.appliedDerived.map(\.label)), columns: cols, rows: rs)
+    }
+
+    /// The result as the table itself has it — without the columns Tusk added to
+    /// address rows it has no key for.
+    private func withoutSystemColumns(columns: [QueryColumn], rows: [[QueryCell]]) -> ([QueryColumn], [[QueryCell]]) {
+        dropping(postgresSystemColumns, columns: columns, rows: rows)
+    }
+
     /// `*` plus one aliased expression per derived column. They come back as ordinary
     /// result columns, which is what lets the grid treat them like any other.
+    ///
+    /// A table with no primary key also gets `ctid, xmin`, which is the whole reason
+    /// its rows can be edited at all — see `postgresSystemColumns`.
     private var selectList: String {
-        guard !state.appliedDerived.isEmpty else { return "*" }
         let extras = state.appliedDerived.map { "\($0.expression) AS \(quoteIdentifier($0.label))" }
-        return (["*"] + extras).joined(separator: ", ")
+        // Cast server-side: results arrive in binary, and tid and xid are not among the
+        // types decoded from it, so they would reach the WHERE clause as raw bytes read
+        // as UTF-8. As text they round-trip, and the literal casts back on comparison.
+        let identity = editsNeedSystemColumns ? ["ctid::text AS ctid", "xmin::text AS xmin"] : []
+        let list = ["*"] + extras + identity
+        return list.count == 1 ? "*" : list.joined(separator: ", ")
+    }
+
+    /// True when this table can be written to but has no primary key to write against.
+    /// Views have no `ctid` to select, and a read-only connection has nothing to gain.
+    private var editsNeedSystemColumns: Bool {
+        !isView && !isReadOnly && !columns.contains { $0.isPrimaryKey }
     }
 
     /// WHERE clause shared by the row load and the exact count, together with the
@@ -832,7 +935,11 @@ struct DataBrowserView: View {
     // MARK: - Export
 
     private func exportCSV(_ result: QueryResult) {
-        exportResultAsCSV(result, defaultName: tableName)
+        let (cols, rows) = withoutSystemColumns(columns: result.columns, rows: result.rows)
+        exportResultAsCSV(
+            QueryResult(columns: cols, rows: rows, duration: result.duration),
+            defaultName: tableName
+        )
     }
 }
 

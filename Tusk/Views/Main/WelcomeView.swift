@@ -37,10 +37,10 @@ struct WelcomeView: View {
                 .controlSize(.large)
             } else if !appState.clients.isEmpty {
                 Text("Click any table in the sidebar to browse its data and schema.")
-                    .foregroundStyle(.tertiary)
-                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: contentFontSize, design: contentFontDesign.design))
 
-                VStack(spacing: 6) {
+                Grid(horizontalSpacing: 12, verticalSpacing: 8) {
                     shortcutRow("⌘T", "New query tab")
                     shortcutRow("⌘↵", "Run query")
                     shortcutRow("⇧⌘↵", "Run current query")
@@ -50,10 +50,10 @@ struct WelcomeView: View {
                 .padding(.top, 8)
             } else {
                 Text("Select a connection in the sidebar to get started.")
-                    .foregroundStyle(.tertiary)
-                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: contentFontSize, design: contentFontDesign.design))
 
-                VStack(spacing: 6) {
+                Grid(horizontalSpacing: 12, verticalSpacing: 8) {
                     shortcutRow("⇧⌘N", "New connection")
                     shortcutRow("⌘T", "New query tab")
                     shortcutRow("⌘↵", "Run query")
@@ -79,18 +79,25 @@ struct WelcomeView: View {
     }
 
     private func shortcutRow(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 12) {
-            Text(key)
-                .font(.system(.caption, design: .monospaced))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.quinary, in: RoundedRectangle(cornerRadius: 4))
-                .frame(width: 90, alignment: .center)
+        GridRow {
+            Text(spacedKey(key))
+                .font(.system(size: contentFontSize - 1, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+                .gridColumnAlignment(.center)
             Text(label)
-                .font(.system(.caption, design: contentFontDesign.design))
+                .font(.system(size: contentFontSize, design: contentFontDesign.design))
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .gridColumnAlignment(.leading)
         }
-        .frame(width: 220)
+    }
+
+    /// "⇧⌘↵" reads as "⇧ ⌘ ↵" so each key stands apart, leaving the " / "
+    /// between alternate shortcuts as a separator rather than another glyph.
+    private func spacedKey(_ key: String) -> String {
+        key.components(separatedBy: " / ")
+            .map { $0.map(String.init).joined(separator: " ") }
+            .joined(separator: "  /  ")
     }
 }

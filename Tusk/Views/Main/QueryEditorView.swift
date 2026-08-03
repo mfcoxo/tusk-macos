@@ -1225,8 +1225,11 @@ struct ResultsGrid: View {
     /// and every row already render from an explicit index list, so ordering and
     /// hiding fall out of changing just this.
     private var orderedVisibleIndices: [Int] {
-        guard configKey != nil else { return Array(result.columns.indices) }
-        return config.visibleIndices(for: result.columns)
+        let indices = configKey == nil
+            ? Array(result.columns.indices)
+            : config.visibleIndices(for: result.columns)
+        // ctid and xmin are here so a keyless table can be edited, not to be read.
+        return indices.filter { !postgresSystemColumns.contains(columnName($0)) }
     }
 
     private var pinnedColIndices: [Int] {
@@ -1273,13 +1276,22 @@ struct ResultsGrid: View {
     @State private var isDeletingRow = false
     @State private var deleteError: String? = nil
 
-    /// True when the table has at least one primary-key column and we have an executor.
+    /// True when we have an executor and some way to name a single row — a primary key,
+    /// or failing that the system columns the data browser selects in its place.
     private var canEdit: Bool {
-        onExecuteSQL != nil && tableColumns.contains { $0.isPrimaryKey }
+        onExecuteSQL != nil && (!primaryKeyColumns.isEmpty || hasSystemColumns)
     }
 
     private var primaryKeyColumns: [ColumnInfo] {
         tableColumns.filter { $0.isPrimaryKey }
+    }
+
+    /// True when this result carries `ctid` and `xmin`, which the data browser adds
+    /// only for a table it can write to but has no primary key for.
+    private var hasSystemColumns: Bool {
+        postgresSystemColumns.allSatisfy { name in
+            result.columns.contains { $0.name == name }
+        }
     }
 
     var body: some View {
@@ -1375,7 +1387,9 @@ struct ResultsGrid: View {
         }
         .sheet(isPresented: $showingColumnConfig) {
             ColumnConfigSheet(
-                columns: result.columns,
+                // Not the table's own columns, so there is nothing here to reorder,
+                // pin or bring back into view.
+                columns: result.columns.filter { !postgresSystemColumns.contains($0.name) },
                 connectionID: connectionID,
                 schemaName: schemaName,
                 tableName: tableName,
@@ -1869,17 +1883,23 @@ struct ResultsGrid: View {
         deletingRowIndex = nil
     }
 
-    /// Builds `"pk1" = val1 AND "pk2" = val2` using the primary-key columns.
-    /// Returns `nil` if any PK column is absent from the result — callers must treat this as an error
-    /// rather than executing a potentially under-constrained WHERE clause.
+    /// Builds `"pk1" = val1 AND "pk2" = val2` using the primary-key columns, or falls
+    /// back to `ctid = … AND xmin = …` for a table that has no primary key.
+    /// Returns `nil` if any column it needs is absent from the result — callers must treat
+    /// this as an error rather than executing a potentially under-constrained WHERE clause.
     private func buildWhereClause(row: [QueryCell]) -> String? {
-        let pkCols = primaryKeyColumns
+        let names = primaryKeyColumns.isEmpty
+            ? postgresSystemColumns.sorted()          // ctid, xmin — both, never one
+            : primaryKeyColumns.map(\.name)
         var parts: [String] = []
-        for pkCol in pkCols {
-            guard let resultColIndex = result.columns.firstIndex(where: { $0.name == pkCol.name }),
+        for name in names {
+            guard let resultColIndex = result.columns.firstIndex(where: { $0.name == name }),
                   resultColIndex < row.count else { return nil }
             let cell = row[resultColIndex]
-            parts.append("\(quoteIdentifier(pkCol.name)) = \(sqlLiteralForWhere(cell))")
+            // A NULL here would mean the row cannot be addressed at all: `= NULL` never
+            // matches, and a keyless row has no other handle to fall back on.
+            guard !cell.isNull else { return nil }
+            parts.append("\(quoteIdentifier(name)) = \(sqlLiteralForWhere(cell))")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " AND ")
     }
