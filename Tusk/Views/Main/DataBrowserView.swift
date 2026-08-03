@@ -395,7 +395,13 @@ struct DataBrowserView: View {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.leading, 2)
+            }
 
+            // Outlasts the spinner above on purpose. The page lands well before the
+            // COUNT(*) beside it does, and the count is the half that scans — leaving
+            // with the page would take the button away mid-scan. The paging control
+            // spins for that stretch, so this sits next to a spinner either way.
+            if hasQueryInFlight {
                 Button { cancelLoad() } label: {
                     Image(systemName: "stop.circle.fill")
                         .foregroundStyle(.secondary)
@@ -656,6 +662,13 @@ struct DataBrowserView: View {
     /// box, or both. Decides whether an exact count is worth running.
     private var hasActiveConstraints: Bool {
         lockedFilter != nil || !state.filterText.isEmpty
+    }
+
+    /// Anything of this browser's still running on the connection. The page, the count
+    /// under the current filter, and the on-demand total are separate queries that
+    /// finish at their own pace, and any one of them can be the one holding the line.
+    private var hasQueryInFlight: Bool {
+        state.isLoading || state.isLoadingFilteredCount || state.isResolvingTotal
     }
 
     /// Calls off everything this browser has in flight.
