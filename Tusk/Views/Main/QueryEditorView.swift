@@ -1533,6 +1533,12 @@ struct ResultsGrid: View {
                     if editingInline { clearEditing() }
                     isFocused = true
                     handleRowTap(rowIndex: rowIndex)
+                    // Put the copy cursor on whichever column the click landed in.
+                    // Measured in the row's own space, so it reads the same column in
+                    // the pinned pane and the scrolling one.
+                    if let colIndex = columnAt(x: value.location.x, in: colIndices) {
+                        cellCursor = CellCursor(rowIndex: rowIndex, colIndex: colIndex)
+                    }
                 }
         )
         .contextMenu {
@@ -1581,20 +1587,6 @@ struct ResultsGrid: View {
             // and right-click all miss the padding and the empty space after a short
             // value — most of the cell, for most values.
             .contentShape(Rectangle())
-            // A plain click puts the copy cursor on this cell. It runs alongside the
-            // row's own click, which selects the row, and the double-click below — a
-            // click is a zero-distance drag, so this reads the press without taking it.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0).onChanged { value in
-                    guard value.translation == .zero else { return }
-                    guard !NSEvent.modifierFlags.contains(.control) else { return }
-                    // A click inside the row being edited belongs to the field, same as
-                    // the row's own gesture leaves it alone.
-                    if editingInline && editingRowIndex == rowIndex { return }
-                    isFocused = true
-                    cellCursor = CellCursor(rowIndex: rowIndex, colIndex: colIndex)
-                }
-            )
             .modifier(CellClickGesture(
                 isLink: followable != nil,
                 onFollow: {
@@ -2007,6 +1999,18 @@ struct ResultsGrid: View {
     }
 
     // MARK: - Mouse selection
+
+    /// Which of the row's columns sits under this x, measured in the row's own
+    /// coordinate space. The row lays its cells out left to right at their configured
+    /// widths, so walking those widths finds the column the click fell in.
+    private func columnAt(x: CGFloat, in colIndices: [Int]) -> Int? {
+        var edge: CGFloat = 0
+        for colIndex in colIndices {
+            edge += columnWidth(colIndex)
+            if x < edge { return colIndex }
+        }
+        return colIndices.last
+    }
 
     private func handleRowTap(rowIndex: Int) {
         keyboardCursor = rowIndex
