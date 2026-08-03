@@ -23,6 +23,13 @@ final class DataBrowserState {
     var filteredRowCount: Int64? = nil
     var isLoadingFilteredCount = false
     var countTask: Task<Void, Never>? = nil
+
+    /// Exact unfiltered total, once something has asked for it — a jump to the last
+    /// page, or the paging menu's Count Exact Rows. `reltuples` is an estimate and
+    /// cannot say where the last page starts.
+    var exactTotalRowCount: Int64? = nil
+    var isResolvingTotal = false
+    var totalCountTask: Task<Void, Never>? = nil
 }
 
 // MARK: - Data browser view
@@ -63,12 +70,6 @@ struct DataBrowserView: View {
 
     @State private var sortColumn: String? = nil
     @State private var sortAscending = true
-    @State private var copiedInsert = false
-    @State private var copiedInsertTask: Task<Void, Never>? = nil
-    @State private var copiedCSV = false
-    @State private var copiedCSVTask: Task<Void, Never>? = nil
-    @State private var copiedJSON = false
-    @State private var copiedJSONTask: Task<Void, Never>? = nil
     @State private var showingInsertSheet = false
     /// Bumped to ask the grid to open its column config sheet.
     @State private var configRequestID: UUID? = nil
@@ -204,6 +205,7 @@ struct DataBrowserView: View {
             state.filterColumn = nil
             state.estimatedRowCount = nil
             state.filteredRowCount = nil
+            state.exactTotalRowCount = nil
             sortColumn = nil
             sortAscending = true
             triggerLoad()
@@ -217,6 +219,13 @@ struct DataBrowserView: View {
             state.filteredRowCount = nil
             triggerLoad()
             if hasActiveConstraints { triggerFilteredCount() }
+        }
+        // Rows per page now lives in the paging control rather than the toolbar, and
+        // `@AppStorage` is shared across every open table — so the reset belongs to the
+        // view, not to whichever control happened to change the value.
+        .onChange(of: pageSize) { _, _ in
+            state.offset = 0
+            triggerLoad()
         }
     }
 
@@ -328,22 +337,6 @@ struct DataBrowserView: View {
                 }
             }
 
-            Picker("Rows", selection: $pageSize) {
-                Text("50").tag(50)
-                Text("100").tag(100)
-                Text("500").tag(500)
-                Text("1 000").tag(1_000)
-                Text("5 000").tag(5_000)
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .frame(width: 70)
-            .help("Rows per page")
-            .onChange(of: pageSize) { _, _ in
-                state.offset = 0
-                triggerLoad()
-            }
-
             Button {
                 triggerLoad()
             } label: {
@@ -351,7 +344,9 @@ struct DataBrowserView: View {
             }
             .help("Refresh")
         }
-        .padding(.horizontal, 12)
+        // 8pt, matching the grid cells' own horizontal padding, so the bar's contents
+        // line up with the first column's text instead of landing 4pt to its right.
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(.bar)
     }
@@ -359,84 +354,141 @@ struct DataBrowserView: View {
     // MARK: - Status bar
 
     private func statusBar(result: QueryResult) -> some View {
-        HStack {
-            Text("\(result.rows.count) rows")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if state.offset > 0 {
-                Button("← Previous") {
-                    state.offset = max(0, state.offset - effectivePageSize)
-                    triggerLoad()
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-            }
-
-            if result.rows.count == effectivePageSize {
-                Button("Next →") {
-                    state.offset += effectivePageSize
-                    triggerLoad()
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
+        HStack(spacing: 8) {
+            PaginationBar(
+                offset: state.offset,
+                pageSize: effectivePageSize,
+                loadedCount: result.rows.count,
+                exactTotal: knownExactTotal,
+                // An estimate of the whole table says nothing about how many rows match
+                // a filter, so it is withheld while anything narrows the result.
+                estimatedTotal: hasActiveConstraints ? nil : state.estimatedRowCount,
+                isResolvingTotal: state.isResolvingTotal || state.isLoadingFilteredCount,
+                pageSizes: Self.allowedPageSizes,
+                onFirst: { goToOffset(0) },
+                onPrevious: { goToOffset(max(0, state.offset - effectivePageSize)) },
+                onNext: { goToOffset(state.offset + effectivePageSize) },
+                onLast: { goToLastPage() },
+                onPageSizeChange: { pageSize = $0 }
+            ) {
+                Button("Refresh") { triggerLoad() }
+                Divider()
+                Button("Count Exact Rows") { resolveExactTotal(thenJumpToLast: false) }
+                    .disabled(state.isResolvingTotal)
             }
 
             Spacer()
 
-            if !isView && !isReadOnly {
-                Button {
-                    let (cols, insertable) = withoutDerived(columns: result.columns, rows: result.rows)
-                    copyRowsAsInsert(schema: schemaName, table: tableName, columns: cols, rows: insertable) {
-                        copiedInsert = true
-                        copiedInsertTask?.cancel()
-                        copiedInsertTask = Task { try? await Task.sleep(for: .milliseconds(1500)); if !Task.isCancelled { copiedInsert = false } }
-                    }
-                } label: {
-                    Label(copiedInsert ? "Copied!" : "Copy INSERT",
-                          systemImage: copiedInsert ? "checkmark" : "doc.on.clipboard")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderless)
-                .help("Copy all rows as INSERT statements")
-            }
-            Button {
-                copyRowsAsCSV(columns: result.columns, rows: result.rows) {
-                    copiedCSV = true
-                    copiedCSVTask?.cancel()
-                    copiedCSVTask = Task { try? await Task.sleep(for: .milliseconds(1500)); if !Task.isCancelled { copiedCSV = false } }
-                }
-            } label: {
-                Label(copiedCSV ? "Copied!" : "Copy CSV",
-                      systemImage: copiedCSV ? "checkmark" : "doc.on.clipboard")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
-            .help("Copy all rows as CSV")
-            Button {
-                copyRowsAsJSON(columns: result.columns, rows: result.rows) {
-                    copiedJSON = true
-                    copiedJSONTask?.cancel()
-                    copiedJSONTask = Task { try? await Task.sleep(for: .milliseconds(1500)); if !Task.isCancelled { copiedJSON = false } }
-                }
-            } label: {
-                Label(copiedJSON ? "Copied!" : "Copy JSON",
-                      systemImage: copiedJSON ? "checkmark" : "doc.on.clipboard")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
-            .help("Copy all rows as JSON")
-            Button {
-                exportCSV(result)
-            } label: {
-                Label("Export CSV", systemImage: "square.and.arrow.up")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
+            ResultActionMenu(actions: resultActions(for: result))
         }
-        .padding(.horizontal, 12)
+        // 8pt on the left, same as the toolbar and the grid's cells. The right sits
+        // on the window's bottom corner, whose curve cuts through the last few points
+        // of the bar — at 8pt the actions end up inside it.
+        .padding(.leading, 8)
+        .padding(.trailing, 16)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+
+    private func resultActions(for result: QueryResult) -> [ResultAction] {
+        var actions: [ResultAction] = []
+        // A view has no table to insert back into, and read-only mode is a promise
+        // not to hand out statements that would write.
+        if !isView && !isReadOnly {
+            actions.append(
+                ResultAction(
+                    id: "copy-insert",
+                    title: "Copy INSERT",
+                    systemImage: "doc.on.clipboard",
+                    help: "Copy all rows as INSERT statements",
+                    confirmation: "Copied!"
+                ) { done in
+                    let (cols, insertable) = withoutDerived(columns: result.columns, rows: result.rows)
+                    copyRowsAsInsert(schema: schemaName, table: tableName, columns: cols, rows: insertable, completion: done)
+                }
+            )
+        }
+        actions.append(contentsOf: [
+            ResultAction(
+                id: "copy-csv",
+                title: "Copy CSV",
+                systemImage: "doc.on.clipboard",
+                help: "Copy all rows as CSV",
+                confirmation: "Copied!"
+            ) { done in
+                copyRowsAsCSV(columns: result.columns, rows: result.rows, completion: done)
+            },
+            ResultAction(
+                id: "copy-json",
+                title: "Copy JSON",
+                systemImage: "doc.on.clipboard",
+                help: "Copy all rows as JSON",
+                confirmation: "Copied!"
+            ) { done in
+                copyRowsAsJSON(columns: result.columns, rows: result.rows, completion: done)
+            },
+            ResultAction(
+                id: "export-csv",
+                title: "Export CSV",
+                systemImage: "square.and.arrow.up",
+                help: "Save all rows to a CSV file"
+            ) { _ in
+                exportCSV(result)
+            },
+        ])
+        return actions
+    }
+
+    // MARK: - Paging
+
+    /// The total the paging control can trust to place the last page. Falls back
+    /// through the three ways one can be known: counted under the current filter,
+    /// visible in full on an unfiltered first page, or counted on demand.
+    private var knownExactTotal: Int64? {
+        if hasActiveConstraints { return state.filteredRowCount }
+        if let exact = exactTotalIfKnown { return Int64(exact) }
+        return state.exactTotalRowCount
+    }
+
+    /// Reloads at a new offset without discarding the counted total — paging does not
+    /// change how many rows match, and re-counting on every page turn would undo the
+    /// one count the user paid for.
+    private func goToOffset(_ newOffset: Int) {
+        state.offset = newOffset
+        state.loadTask?.cancel()
+        state.loadTask = Task { await load() }
+    }
+
+    /// Jumping to the end needs a real total, and `reltuples` is not one. When no exact
+    /// count is on hand the count runs first and the jump follows it.
+    private func goToLastPage() {
+        if let total = knownExactTotal {
+            jumpToLastPage(total: total)
+        } else {
+            resolveExactTotal(thenJumpToLast: true)
+        }
+    }
+
+    private func jumpToLastPage(total: Int64) {
+        guard total > 0 else { goToOffset(0); return }
+        let lastPageStart = (total - 1) / Int64(effectivePageSize) * Int64(effectivePageSize)
+        goToOffset(Int(lastPageStart))
+    }
+
+    private func resolveExactTotal(thenJumpToLast: Bool) {
+        state.totalCountTask?.cancel()
+        state.isResolvingTotal = true
+        state.totalCountTask = Task {
+            defer { if !Task.isCancelled { state.isResolvingTotal = false } }
+            guard let total = await exactCount(), !Task.isCancelled else { return }
+            // Which field holds it decides whether it survives the filter changing.
+            if hasActiveConstraints {
+                state.filteredRowCount = total
+            } else {
+                state.exactTotalRowCount = total
+            }
+            if thenJumpToLast { jumpToLastPage(total: total) }
+        }
     }
 
     // MARK: - Row count view (#200)
@@ -496,25 +548,17 @@ struct DataBrowserView: View {
                     if state.isLoadingFilteredCount {
                         HStack(spacing: 4) {
                             ProgressView().controlSize(.mini)
-                            Text("of ~\(abbreviatedCount(total)) rows")
+                            Text("of ~\(abbreviatedRowCount(total)) rows")
                         }
                     } else if let filtered = state.filteredRowCount {
-                        Text("\(filtered.formatted()) of ~\(abbreviatedCount(total)) rows")
+                        Text("\(filtered.formatted()) of ~\(abbreviatedRowCount(total)) rows")
                     }
                 } else {
-                    Text("~\(abbreviatedCount(total)) rows")
+                    Text("~\(abbreviatedRowCount(total)) rows")
                 }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-        }
-    }
-
-    private func abbreviatedCount(_ n: Int64) -> String {
-        switch n {
-        case ..<1_000:       return n.formatted()
-        case ..<1_000_000:   return String(format: "%.1fK", Double(n) / 1_000)
-        default:             return String(format: "%.1fM", Double(n) / 1_000_000)
         }
     }
 
@@ -570,7 +614,13 @@ struct DataBrowserView: View {
         for derived in state.appliedDerived { removeDerived(derived) }
     }
 
+    /// Reloads for a reason other than paging — a new filter, sort, page size, refresh
+    /// or write — any of which can change how many rows match, so a total counted
+    /// against the old query is dropped rather than left to mislead the paging control.
     private func triggerLoad() {
+        state.totalCountTask?.cancel()
+        state.isResolvingTotal = false
+        state.exactTotalRowCount = nil
         state.loadTask?.cancel()
         state.loadTask = Task { await load() }
     }
@@ -698,13 +748,19 @@ struct DataBrowserView: View {
             return
         }
         defer { if !Task.isCancelled { state.isLoadingFilteredCount = false } }
+        guard let count = await exactCount(), !Task.isCancelled else { return }
+        state.filteredRowCount = count
+    }
+
+    /// `COUNT(*)` under whatever currently narrows the view. Shared by the filtered
+    /// count and by the on-demand total the last-page jump needs.
+    private func exactCount() async -> Int64? {
         let (whereSQL, values) = whereClause()
         let sql = "SELECT COUNT(*) FROM \(qualifiedName)\(whereSQL)"
         guard let result = try? await client.query(sql, binding: values),
               let row = result.rows.first,
-              case .integer(let count) = row.first,
-              !Task.isCancelled else { return }
-        state.filteredRowCount = count
+              case .integer(let count) = row.first else { return nil }
+        return count
     }
 
     // MARK: - Mutating SQL

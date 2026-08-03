@@ -18,10 +18,6 @@ struct QueryEditorView: View {
     @State private var autoSaveTask: Task<Void, Never>? = nil
     @State private var savedIndicatorTask: Task<Void, Never>? = nil
     @State private var savedIndicator = false
-    @State private var copiedCSV = false
-    @State private var copiedCSVTask: Task<Void, Never>? = nil
-    @State private var copiedJSON = false
-    @State private var copiedJSONTask: Task<Void, Never>? = nil
 
     var body: some View {
         VSplitView {
@@ -410,44 +406,47 @@ struct QueryEditorView: View {
                 }
                 Spacer()
                 if !result.rows.isEmpty {
-                    Button {
-                        copiedCSVTask?.cancel()
-                        copyRowsAsCSV(columns: result.columns, rows: result.rows) {
-                            copiedCSV = true
-                            copiedCSVTask = Task { try? await Task.sleep(for: .milliseconds(1500)); if !Task.isCancelled { copiedCSV = false } }
-                        }
-                    } label: {
-                        Label(copiedCSV ? "Copied!" : "Copy CSV",
-                              systemImage: copiedCSV ? "checkmark" : "doc.on.clipboard").font(.caption)
-                    }
-                    .buttonStyle(.borderless).controlSize(.small)
-                    .help("Copy all rows as CSV")
-                    Button {
-                        copiedJSONTask?.cancel()
-                        copyRowsAsJSON(columns: result.columns, rows: result.rows) {
-                            copiedJSON = true
-                            copiedJSONTask = Task { try? await Task.sleep(for: .milliseconds(1500)); if !Task.isCancelled { copiedJSON = false } }
-                        }
-                    } label: {
-                        Label(copiedJSON ? "Copied!" : "Copy JSON",
-                              systemImage: copiedJSON ? "checkmark" : "doc.on.clipboard").font(.caption)
-                    }
-                    .buttonStyle(.borderless).controlSize(.small)
-                    .help("Copy all rows as JSON")
-                    Button {
-                        exportCSV(result)
-                    } label: {
-                        Label("Export CSV", systemImage: "square.and.arrow.up").font(.caption)
-                    }
-                    .buttonStyle(.borderless).controlSize(.small)
+                    ResultActionMenu(actions: resultActions(for: result))
                 }
             }
-            .padding(.horizontal, 12)
+            // Same 8pt margin as the grid's cells below it.
+            .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(.bar)
             Divider()
             ResultsGrid(result: result)
         }
+    }
+
+    private func resultActions(for result: QueryResult) -> [ResultAction] {
+        [
+            ResultAction(
+                id: "copy-csv",
+                title: "Copy CSV",
+                systemImage: "doc.on.clipboard",
+                help: "Copy all rows as CSV",
+                confirmation: "Copied!"
+            ) { done in
+                copyRowsAsCSV(columns: result.columns, rows: result.rows, completion: done)
+            },
+            ResultAction(
+                id: "copy-json",
+                title: "Copy JSON",
+                systemImage: "doc.on.clipboard",
+                help: "Copy all rows as JSON",
+                confirmation: "Copied!"
+            ) { done in
+                copyRowsAsJSON(columns: result.columns, rows: result.rows, completion: done)
+            },
+            ResultAction(
+                id: "export-csv",
+                title: "Export CSV",
+                systemImage: "square.and.arrow.up",
+                help: "Save all rows to a CSV file"
+            ) { _ in
+                exportCSV(result)
+            },
+        ]
     }
 
     // MARK: - Run query

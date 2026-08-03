@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		09F7AFD95AF9BDFDD6F815FE /* CursorRect.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF644D5B57B257CEC7BFA7E9 /* CursorRect.swift */; };
+		0D60F571DB558131791AF8D0 /* ResultActionMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EE63B145717D4C5D28E122D /* ResultActionMenu.swift */; };
 		0D8DDDD1DAF8C4B529F3301C /* SequenceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7463E8EFBD3C2C180D34F4A9 /* SequenceDetailView.swift */; };
 		166F02A3D80B0F112F3C008C /* DatabaseClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3E61CFF0505201909FC54F /* DatabaseClient.swift */; };
 		16C056E3414DCF8938D6DFA4 /* QueryEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54DB2C1EDCFE2EC1D9FC21ED /* QueryEditorView.swift */; };
@@ -24,6 +25,7 @@
 		4FF5DD480828FDE70A227CE9 /* TuskCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = A053EBD9CCCEB96B218FE03A /* TuskCommands.swift */; };
 		51A6EB67E1B6BA69959B4E7D /* CreateTableSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2D7A2C8664E78D1A769D1C2 /* CreateTableSheet.swift */; };
 		53EAE67DCB20D577063364A9 /* JSONHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65CAF8DB76539B50F5D1ECCF /* JSONHighlighter.swift */; };
+		541EB9BAEF66FBB365A3485E /* PaginationBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B020F92A0B63629C275C38FA /* PaginationBar.swift */; };
 		5EC184771B4FC8EB6B55DF1A /* KeychainManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0031996A15573BA8334CAB25 /* KeychainManager.swift */; };
 		62A8D184FD1690E07619E7D7 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 409A5A48150BBB93335D39BF /* SessionStore.swift */; };
 		62DF484EC5D8D90758FED098 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC605F0F401EDB2A7D1C6AA /* ContentView.swift */; };
@@ -75,6 +77,7 @@
 		37B4E572B48F16D9767046C1 /* AddConnectionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddConnectionSheet.swift; sourceTree = "<group>"; };
 		3A21E2050EA43639A678CD93 /* ExplainGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExplainGraphView.swift; sourceTree = "<group>"; };
 		409A5A48150BBB93335D39BF /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
+		4EE63B145717D4C5D28E122D /* ResultActionMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultActionMenu.swift; sourceTree = "<group>"; };
 		54DB2C1EDCFE2EC1D9FC21ED /* QueryEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryEditorView.swift; sourceTree = "<group>"; };
 		615C3C512A905EBC9A2F5662 /* Tusk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tusk.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		61F1FC4557C5B581972CE00D /* FunctionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FunctionDetailView.swift; sourceTree = "<group>"; };
@@ -100,6 +103,7 @@
 		A053EBD9CCCEB96B218FE03A /* TuskCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuskCommands.swift; sourceTree = "<group>"; };
 		A2DB3B82C091A7A8275E26E3 /* HelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpView.swift; sourceTree = "<group>"; };
 		A823F170F4A78F83472BF32E /* SponsorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SponsorView.swift; sourceTree = "<group>"; };
+		B020F92A0B63629C275C38FA /* PaginationBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaginationBar.swift; sourceTree = "<group>"; };
 		B48A2CA1E506E6FDF0786437 /* Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
 		BA3E61CFF0505201909FC54F /* DatabaseClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseClient.swift; sourceTree = "<group>"; };
 		BBCAABDD2A2B42B2B5F86F83 /* AppState+DeepLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+DeepLink.swift"; sourceTree = "<group>"; };
@@ -201,6 +205,8 @@
 			isa = PBXGroup;
 			children = (
 				DF644D5B57B257CEC7BFA7E9 /* CursorRect.swift */,
+				B020F92A0B63629C275C38FA /* PaginationBar.swift */,
+				4EE63B145717D4C5D28E122D /* ResultActionMenu.swift */,
 				9ADC2499C6336999CE925C10 /* SettingsView.swift */,
 				64EF8F3C6D1DAA9DADEBD38E /* SplitViewAutosave.swift */,
 			);
@@ -399,11 +405,13 @@
 				B2A213CD67282059C4F6BF65 /* ImportPgpassSheet.swift in Sources */,
 				53EAE67DCB20D577063364A9 /* JSONHighlighter.swift in Sources */,
 				5EC184771B4FC8EB6B55DF1A /* KeychainManager.swift in Sources */,
+				541EB9BAEF66FBB365A3485E /* PaginationBar.swift in Sources */,
 				E261F6FFA021917237C6D8B4 /* PgpassImporter.swift in Sources */,
 				16C056E3414DCF8938D6DFA4 /* QueryEditorView.swift in Sources */,
 				2E45EA7D8AE4CB19451C82E6 /* QueryResult.swift in Sources */,
 				9396450F641C97D7C03D8BCA /* QuickOpenSheet.swift in Sources */,
 				2A084C868154BFE4D6EF03F6 /* RelationsView.swift in Sources */,
+				0D60F571DB558131791AF8D0 /* ResultActionMenu.swift in Sources */,
 				28F290BFB76D187A26ABAD44 /* RoleDetailView.swift in Sources */,
 				B4EC8AF4B1FDCE660985FCA1 /* SQLHighlighter.swift in Sources */,
 				EBAD0BABD60043A2CFC574C9 /* SSHTunnel.swift in Sources */,
