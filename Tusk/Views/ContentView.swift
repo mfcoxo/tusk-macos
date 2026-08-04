@@ -34,6 +34,10 @@ struct DetailView: View {
     @AppStorage("tusk.content.fontSize")   private var contentFontSize   = 13.0
     @AppStorage("tusk.content.fontDesign") private var contentFontDesign: TuskFontDesign = .sansSerif
 
+    /// The detail area's size as of the last tab switch. Inactive tabs are held at
+    /// this size so a divider drag re-lays-out only the visible tab. See `activeContent`.
+    @State private var frozenTabSize: CGSize = .zero
+
     var body: some View {
         VStack(spacing: 0) {
             if appState.openTabs.count > 1 {
@@ -56,15 +60,32 @@ struct DetailView: View {
         if appState.openTabs.isEmpty {
             WelcomeView()
         } else {
-            ZStack {
-                ForEach(appState.openTabs) { tab in
-                    tabContent(for: tab)
-                        .opacity(tab.id == appState.activeDetailTabID ? 1 : 0)
-                        .allowsHitTesting(tab.id == appState.activeDetailTabID)
-                        .accessibilityHidden(tab.id != appState.activeDetailTabID)
+            GeometryReader { geo in
+                // Every tab stays mounted so its state and scroll position survive a
+                // switch. But only the visible tab follows the live size — the rest are
+                // held at the size from the last switch, so dragging the divider
+                // re-lays-out one tab instead of every open tab at once. That per-tab
+                // relayout is what made resizing sluggish with several tabs open.
+                let inactiveSize = frozenTabSize == .zero ? geo.size : frozenTabSize
+                ZStack {
+                    ForEach(appState.openTabs) { tab in
+                        let isActive = tab.id == appState.activeDetailTabID
+                        tabContent(for: tab)
+                            .frame(
+                                width:  isActive ? geo.size.width  : inactiveSize.width,
+                                height: isActive ? geo.size.height : inactiveSize.height
+                            )
+                            .opacity(isActive ? 1 : 0)
+                            .allowsHitTesting(isActive)
+                            .accessibilityHidden(!isActive)
+                    }
                 }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                // Refresh the held size only on a switch, never mid-drag — that is what
+                // keeps the idle tabs still while the divider moves.
+                .onChange(of: appState.activeDetailTabID) { frozenTabSize = geo.size }
+                .onAppear { frozenTabSize = geo.size }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
