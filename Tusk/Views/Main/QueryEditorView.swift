@@ -1309,9 +1309,9 @@ struct ResultsGrid: View {
         GeometryReader { geo in
             Group {
                 if isTwoPaneLayout {
-                    twoPaneLayout(geo: geo)
+                    twoPaneLayout()
                 } else {
-                    singlePaneLayout(geo: geo)
+                    singlePaneLayout()
                 }
             }
             .focusable()
@@ -1434,7 +1434,7 @@ struct ResultsGrid: View {
     // MARK: - Layout helpers
 
     @ViewBuilder
-    private func singlePaneLayout(geo: GeometryProxy) -> some View {
+    private func singlePaneLayout() -> some View {
         ScrollView([.horizontal, .vertical]) {
             ScrollViewReader { proxy in
                 let allIndices = orderedVisibleIndices
@@ -1447,14 +1447,18 @@ struct ResultsGrid: View {
                         headerRow(colIndices: allIndices)
                     }
                 }
-                .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
+                // The content is not pinned to the pane's size. The columns are
+                // fixed-width, so the rows' size does not depend on how wide the pane is;
+                // letting the scroll view resize on its own means a divider drag never
+                // re-lays-out the rows. The grid's background fills whatever the content
+                // does not cover.
                 .onAppear { scrollProxy = proxy }
             }
         }
     }
 
     @ViewBuilder
-    private func twoPaneLayout(geo: GeometryProxy) -> some View {
+    private func twoPaneLayout() -> some View {
         let pinnedIndices = pinnedColIndices
         let nonPinnedIndices = nonPinnedColIndices
         let leftWidth = totalPinnedWidth
@@ -1471,7 +1475,6 @@ struct ResultsGrid: View {
                         headerRow(colIndices: pinnedIndices)
                     }
                 }
-                .frame(minHeight: geo.size.height, alignment: .topLeading)
             }
             .frame(width: leftWidth)
             .scrollPosition(id: $syncedRow)
@@ -1494,7 +1497,6 @@ struct ResultsGrid: View {
                                 headerRow(colIndices: nonPinnedIndices)
                             }
                         }
-                        .frame(minWidth: max(0, geo.size.width - leftWidth - 2), minHeight: geo.size.height, alignment: .topLeading)
                         .onAppear {
                             scrollProxy = proxy
                         }
