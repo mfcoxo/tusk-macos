@@ -1455,6 +1455,10 @@ struct ResultsGrid: View {
                 .onAppear { scrollProxy = proxy }
             }
         }
+        // Sit content at the top-left instead of the scroll view's default centre, so a
+        // grid smaller than the pane still reads as a table and the pinned header stays
+        // put. This replaces the top-leading alignment the removed size frame carried.
+        .defaultScrollAnchor(.topLeading)
     }
 
     @ViewBuilder
@@ -1476,6 +1480,7 @@ struct ResultsGrid: View {
                     }
                 }
             }
+            .defaultScrollAnchor(.topLeading)
             .frame(width: leftWidth)
             .scrollPosition(id: $syncedRow)
 
@@ -1502,6 +1507,7 @@ struct ResultsGrid: View {
                         }
                     }
                 }
+                .defaultScrollAnchor(.topLeading)
                 .scrollPosition(id: $syncedRow)
             }
         }
