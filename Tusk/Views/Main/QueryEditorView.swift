@@ -1282,8 +1282,9 @@ struct ResultsGrid: View {
     @State private var inlineSaveError: String? = nil
     @FocusState private var inlineEditFocused: Bool
 
-    // Delete confirmation state
-    @State private var deletingRowIndex: Int? = nil
+    // Delete confirmation state. Holds the row indices awaiting a confirmed delete —
+    // one for a plain "Delete Row…", or the whole selection for "Delete N Rows…".
+    @State private var deletingRows: [Int]? = nil
     @State private var isDeletingRow = false
     @State private var deleteError: String? = nil
 
@@ -1291,6 +1292,12 @@ struct ResultsGrid: View {
     /// or failing that the system columns the data browser selects in its place.
     private var canEdit: Bool {
         onExecuteSQL != nil && (!primaryKeyColumns.isEmpty || hasSystemColumns)
+    }
+
+    /// How many rows the pending delete would remove — drives the singular/plural
+    /// wording in the confirmation alert. Zero when nothing is pending.
+    private var deletingRowsCount: Int {
+        deletingRows?.count ?? 0
     }
 
     private var primaryKeyColumns: [ColumnInfo] {
@@ -1356,15 +1363,17 @@ struct ResultsGrid: View {
         } message: {
             Text(inlineSaveError ?? "")
         }
-        .alert("Delete Row?", isPresented: Binding(get: { deletingRowIndex != nil }, set: { if !$0 { deletingRowIndex = nil } })) {
+        .alert(deletingRowsCount == 1 ? "Delete Row?" : "Delete \(deletingRowsCount) Rows?", isPresented: Binding(get: { deletingRows != nil }, set: { if !$0 { deletingRows = nil } })) {
             Button("Delete", role: .destructive) {
-                if let rowIndex = deletingRowIndex {
-                    Task { await commitDelete(rowIndex: rowIndex) }
+                if let rowIndices = deletingRows {
+                    Task { await commitDelete(rowIndices: rowIndices) }
                 }
             }
-            Button("Cancel", role: .cancel) { deletingRowIndex = nil }
+            Button("Cancel", role: .cancel) { deletingRows = nil }
         } message: {
-            Text("This will permanently delete the row from the database.")
+            Text(deletingRowsCount == 1
+                ? "This will permanently delete the row from the database."
+                : "This will permanently delete \(deletingRowsCount) rows from the database.")
         }
         .alert("Delete Failed", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
             Button("OK") { deleteError = nil }
@@ -1566,8 +1575,8 @@ struct ResultsGrid: View {
             }
             if canEdit {
                 Divider()
-                Button("Delete Row…", role: .destructive) {
-                    deletingRowIndex = rowIndex
+                Button("Delete \(label)…", role: .destructive) {
+                    deletingRows = selectedRows.isEmpty ? [rowIndex] : selectedRows.sorted()
                 }
             }
         }
@@ -1903,14 +1912,23 @@ struct ResultsGrid: View {
         }
     }
 
-    private func commitDelete(rowIndex: Int) async {
-        guard rowIndex < result.rows.count, let execute = onExecuteSQL else { return }
-        guard let whereClause = buildWhereClause(row: result.rows[rowIndex]) else {
-            deleteError = "Cannot delete: one or more primary key columns are missing from the result."
-            deletingRowIndex = nil
-            return
+    private func commitDelete(rowIndices: [Int]) async {
+        guard let execute = onExecuteSQL else { return }
+        let rows = rowIndices.filter { $0 < result.rows.count }
+        guard !rows.isEmpty else { deletingRows = nil; return }
+        // One WHERE clause per row, OR'd together into a single DELETE so the whole
+        // selection goes in one atomic statement. If any row can't be addressed we
+        // delete nothing rather than a partial, surprising subset.
+        var clauses: [String] = []
+        for rowIndex in rows {
+            guard let whereClause = buildWhereClause(row: result.rows[rowIndex]) else {
+                deleteError = "Cannot delete: one or more primary key columns are missing from the result."
+                deletingRows = nil
+                return
+            }
+            clauses.append("(\(whereClause))")
         }
-        let sql = "DELETE FROM \(qualifiedTableName) WHERE \(whereClause)"
+        let sql = "DELETE FROM \(qualifiedTableName) WHERE \(clauses.joined(separator: " OR "))"
         isDeletingRow = true
         do {
             try await execute(sql)
@@ -1918,7 +1936,7 @@ struct ResultsGrid: View {
             deleteError = error.localizedDescription
         }
         isDeletingRow = false
-        deletingRowIndex = nil
+        deletingRows = nil
     }
 
     /// Builds `"pk1" = val1 AND "pk2" = val2` using the primary-key columns, or falls
