@@ -1559,25 +1559,36 @@ struct ResultsGrid: View {
                 }
         )
         .contextMenu {
-            let selectionRows = selectedRows.isEmpty ? [row] : selectedRows.sorted().compactMap { result.rows.indices.contains($0) ? result.rows[$0] : nil }
-            let count = selectedRows.isEmpty ? 1 : selectedRows.count
-            let label = count == 1 ? "Row" : "\(count) Rows"
-            Button("Copy \(label) as CSV") {
-                copyRowsAsCSV(columns: result.columns, rows: selectionRows)
+            rowContextMenuItems(rowIndex: rowIndex)
+        }
+    }
+
+    /// The row-level actions — copy and delete, selection-aware. Shared by two menus
+    /// on purpose: the cell fills the whole row, so its own context menu shadows the
+    /// row's. Without these items in the cell menu, a right-click on any value would
+    /// never reach Copy Rows or Delete. The bare row menu (the sliver of empty space
+    /// past the last column) shows the same items.
+    @ViewBuilder
+    private func rowContextMenuItems(rowIndex: Int) -> some View {
+        let row = result.rows[rowIndex]
+        let selectionRows = selectedRows.isEmpty ? [row] : selectedRows.sorted().compactMap { result.rows.indices.contains($0) ? result.rows[$0] : nil }
+        let count = selectedRows.isEmpty ? 1 : selectedRows.count
+        let label = count == 1 ? "Row" : "\(count) Rows"
+        Button("Copy \(label) as CSV") {
+            copyRowsAsCSV(columns: result.columns, rows: selectionRows)
+        }
+        Button("Copy \(label) as JSON") {
+            copyRowsAsJSON(columns: result.columns, rows: selectionRows)
+        }
+        if let copyAsInsert {
+            Button("Copy \(label) as INSERT") {
+                copyAsInsert(selectionRows)
             }
-            Button("Copy \(label) as JSON") {
-                copyRowsAsJSON(columns: result.columns, rows: selectionRows)
-            }
-            if let copyAsInsert {
-                Button("Copy \(label) as INSERT") {
-                    copyAsInsert(selectionRows)
-                }
-            }
-            if canEdit {
-                Divider()
-                Button("Delete \(label)…", role: .destructive) {
-                    deletingRows = selectedRows.isEmpty ? [rowIndex] : selectedRows.sorted()
-                }
+        }
+        if canEdit {
+            Divider()
+            Button("Delete \(label)…", role: .destructive) {
+                deletingRows = selectedRows.isEmpty ? [rowIndex] : selectedRows.sorted()
             }
         }
     }
@@ -1649,6 +1660,10 @@ struct ResultsGrid: View {
                         startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell, preferInline: false)
                     }
                 }
+                // The cell menu shadows the row's, so the row actions live here too —
+                // this is the menu a right-click on a value actually opens.
+                Divider()
+                rowContextMenuItems(rowIndex: rowIndex)
             }
     }
 
