@@ -298,20 +298,11 @@ struct DataBrowserView: View {
 
             Spacer()
 
-            Picker("Column", selection: $state.filterColumn) {
-                if allowAllColumnsFilter {
-                    Text("All columns").tag(nil as String?)
-                }
-                ForEach(columns, id: \.name) { col in
-                    Text(col.name).tag(col.name as String?)
-                }
-                ForEach(state.appliedDerived) { derived in
-                    Text(derived.label).tag(derived.label as String?)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .frame(width: 110)
+            FilterColumnPicker(
+                columnNames: columns.map(\.name),
+                derivedLabels: state.appliedDerived.map(\.label),
+                allowAllColumnsFilter: allowAllColumnsFilter,
+                filterColumn: $state.filterColumn)
             .help(allowAllColumnsFilter
                   ? "Filter on a specific column, or all columns"
                   : "Filter on a specific column. Turn on all-columns filtering in Settings to search the whole row.")
@@ -1060,5 +1051,37 @@ private struct InsertRowSheet: View {
             isInserting = false
             insertError = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Filter column picker
+
+/// The toolbar menu that chooses which column the filter runs against.
+///
+/// Split out from the browser so its menu is rebuilt only when the column list
+/// actually changes. Filter-as-you-type re-evaluates the browser's whole body on
+/// every keystroke; keeping this a separate view, fed only the column names and not
+/// the filter text, lets SwiftUI reuse the built menu across those keystrokes.
+private struct FilterColumnPicker: View {
+    let columnNames: [String]
+    let derivedLabels: [String]
+    let allowAllColumnsFilter: Bool
+    @Binding var filterColumn: String?
+
+    var body: some View {
+        Picker("Column", selection: $filterColumn) {
+            if allowAllColumnsFilter {
+                Text("All columns").tag(nil as String?)
+            }
+            ForEach(columnNames, id: \.self) { name in
+                Text(name).tag(name as String?)
+            }
+            ForEach(derivedLabels, id: \.self) { label in
+                Text(label).tag(label as String?)
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .frame(width: 110)
     }
 }
