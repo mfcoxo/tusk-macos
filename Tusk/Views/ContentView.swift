@@ -150,6 +150,7 @@ struct DetailView: View {
                 isView: isView,
                 isReadOnly: isReadOnly,
                 initialTab: initialTab,
+                initialColumns: appState.columnsIfCached(connectionID: connectionID, schema: schema, table: tableName) ?? [],
                 lockedFilter: lockedFilter,
                 onClearLockedFilter: onClearLockedFilter
             )

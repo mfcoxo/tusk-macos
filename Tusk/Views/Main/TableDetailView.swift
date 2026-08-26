@@ -39,6 +39,11 @@ struct TableDetailView: View {
     /// `initialTab` seeds `selectedTab` once, at construction — link-opened tabs land
     /// on Data rather than Columns. A custom init is the only way to feed a property
     /// into `@State`'s initial value.
+    ///
+    /// `initialColumns` seeds the column list the same way, from the caller's column
+    /// cache. Opening a tab mounts a fresh view, and filling `columns` from the async
+    /// `loadMeta` leaves the filter dropdown empty for a frame or two — seeding it here
+    /// paints the columns in the first render when they are already cached.
     init(
         client: DatabaseClient,
         connectionID: UUID,
@@ -47,6 +52,7 @@ struct TableDetailView: View {
         isView: Bool = false,
         isReadOnly: Bool = false,
         initialTab: Tab = .data,
+        initialColumns: [ColumnInfo] = [],
         lockedFilter: LockedFilter? = nil,
         onClearLockedFilter: @escaping () -> Void = {}
     ) {
@@ -59,11 +65,12 @@ struct TableDetailView: View {
         self.lockedFilter = lockedFilter
         self.onClearLockedFilter = onClearLockedFilter
         _selectedTab = State(initialValue: initialTab)
+        _columns = State(initialValue: initialColumns)
     }
 
     @State private var selectedTab: Tab
     @State private var selectedColumnIDs: Set<String> = []
-    @State private var columns: [ColumnInfo] = []
+    @State private var columns: [ColumnInfo]
     @State private var foreignKeys: [ForeignKeyInfo] = []
     /// Foreign keys elsewhere pointing at this table — the reverse direction, which
     /// is what makes one-to-many links (`id` → `child.parent_id`) work.
@@ -100,7 +107,10 @@ struct TableDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: schemaName + "." + tableName) { await loadMeta() }
         .onChange(of: schemaName + "." + tableName) { _, _ in
-            columns = []
+            // Seed from the column cache synchronously so the filter dropdown paints
+            // the new table's columns in the same frame, with no empty flash. On a
+            // cache miss this is [] and loadMeta fills it once the fetch lands.
+            columns = appState.columnsIfCached(connectionID: connectionID, schema: schemaName, table: tableName) ?? []
             foreignKeys = []
             incomingReferences = []
             dataState.loadTask?.cancel()
