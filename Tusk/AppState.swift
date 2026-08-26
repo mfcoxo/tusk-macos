@@ -661,14 +661,21 @@ final class AppState {
     /// Returns cached column info for a table, or fetches and caches it if not yet available.
     /// Cache is invalidated on schema refresh and disconnect (#214).
     func cachedColumns(connectionID: UUID, schema: String, table: String, using client: DatabaseClient) async throws -> [ColumnInfo] {
-        let key = "\(schema).\(table)"
-        if let cached = columnCache[connectionID]?[key] {
+        if let cached = columnsIfCached(connectionID: connectionID, schema: schema, table: table) {
             return cached
         }
         let cols = try await client.columns(schema: schema, table: table)
         if columnCache[connectionID] == nil { columnCache[connectionID] = [:] }
-        columnCache[connectionID]?[key] = cols
+        columnCache[connectionID]?["\(schema).\(table)"] = cols
         return cols
+    }
+
+    /// The already-cached columns for a table, or nil if they have not been loaded.
+    /// Unlike `cachedColumns` this never fetches, so a view can paint the column list
+    /// in the same frame it opens instead of waiting on an async task. On a miss the
+    /// caller falls back to `cachedColumns` to load and cache them.
+    func columnsIfCached(connectionID: UUID, schema: String, table: String) -> [ColumnInfo]? {
+        columnCache[connectionID]?["\(schema).\(table)"]
     }
 
     // MARK: - Query tabs
