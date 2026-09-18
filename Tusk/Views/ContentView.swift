@@ -220,9 +220,9 @@ private struct DetailTabItem: View {
         return connection(for: connID)?.color(forSchema: schema)
     }
 
-    /// Title tint: the schema color when one is set, otherwise the usual
+    /// Icon tint: the schema color when one is set, otherwise the usual
     /// active/inactive emphasis.
-    var titleStyle: AnyShapeStyle {
+    var iconStyle: AnyShapeStyle {
         if let schemaColor { return AnyShapeStyle(schemaColor) }
         return isActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
     }
@@ -241,11 +241,10 @@ private struct DetailTabItem: View {
                 }
                 Image(systemName: tab.icon)
                     .font(.caption)
-                    .foregroundStyle(isActive ? .primary : .secondary)
+                    .foregroundStyle(iconStyle)
                 Text(resolvedTitle)
                     .lineLimit(1)
-                    .foregroundStyle(titleStyle)
-                    .opacity(isActive || schemaColor == nil ? 1 : 0.6)
+                    .foregroundStyle(isActive ? .primary : .secondary)
                 // Reserve space so the title doesn't shift when close button overlaps
                 Color.clear.frame(width: 22)
             }

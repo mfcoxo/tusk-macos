@@ -9,8 +9,8 @@ private struct QuickOpenEntry: Identifiable, Hashable {
     let schema: String
     let name: String
     let type: TableInfo.TableType
-    /// The color assigned to this entry's schema, if any — tints the table name.
-    let schemaColor: ConnectionColor?
+    /// The color assigned to this entry's schema, if any — tints the table icon.
+    let schemaColor: SchemaColor?
 
     // Precomputed search forms — lowercased with `_` and `-` folded to spaces, so
     // typing "order items" finds `order_items` and vice versa.
@@ -21,7 +21,7 @@ private struct QuickOpenEntry: Identifiable, Hashable {
     var id: String { "\(connectionID)\u{0}\(schema)\u{0}\(name)" }
     var icon: String { type == .view ? "eye" : "tablecells" }
 
-    init(connectionID: UUID, connectionName: String, schema: String, name: String, type: TableInfo.TableType, schemaColor: ConnectionColor?) {
+    init(connectionID: UUID, connectionName: String, schema: String, name: String, type: TableInfo.TableType, schemaColor: SchemaColor?) {
         self.connectionID = connectionID
         self.connectionName = connectionName
         self.schema = schema
@@ -239,15 +239,18 @@ struct QuickOpenSheet: View {
     }
 
     private func row(entry: QuickOpenEntry, isSelected: Bool) -> some View {
-        HStack(spacing: 10) {
+        // Schema color wins for the icon when set; otherwise the icon follows the
+        // selection like the rest of the row.
+        let iconStyle: AnyShapeStyle = entry.schemaColor.map { AnyShapeStyle($0.color) }
+            ?? (isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+        return HStack(spacing: 10) {
             Image(systemName: entry.icon)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+                .foregroundStyle(iconStyle)
                 .frame(width: 18)
 
             Text(entry.name)
                 .font(.body)
                 .fontWeight(.medium)
-                .foregroundStyle(entry.schemaColor?.color ?? Color.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
