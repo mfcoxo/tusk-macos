@@ -446,38 +446,82 @@ private struct SchemaRow: View {
                 }
             }
         } label: {
-            Text(schema)
-                .font(isEmpty
-                      ? .system(size: sidebarFontSize, design: sidebarFontDesign.design).italic()
-                      : .system(size: sidebarFontSize, design: sidebarFontDesign.design))
-                .foregroundStyle(isEmpty || isSystemSchema ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .sidebarRow()
-                .contentShape(Rectangle())
-                .onTapGesture { isExpanded.toggle() }
-                .contextMenu {
-                    Button("Hide Schema") {
-                        var updated = connection
-                        updated.hiddenSchemas.insert(schema)
-                        appState.updateConnectionSettings(updated)
-                    }
-                    .help("Hide from the sidebar; restore from the connection's menu")
-
-                    if appState.isConnected(connection) && !connection.isReadOnly {
-                        Divider()
-                        Button("New Table…") {
-                            appState.createTableTarget = CreateTableTarget(
-                                schema: schema,
-                                connectionID: connection.id
-                            )
-                        }
-                        Divider()
-                        Button("Rename Schema…") { renameSchema() }
-                        Button("Drop Schema…")   { dropSchema() }
-                    }
+            HStack(spacing: 6) {
+                Text(schema)
+                    .font(isEmpty
+                          ? .system(size: sidebarFontSize, design: sidebarFontDesign.design).italic()
+                          : .system(size: sidebarFontSize, design: sidebarFontDesign.design))
+                    .foregroundStyle(isEmpty || isSystemSchema ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                if let swatch = connection.color(forSchema: schema) {
+                    Circle()
+                        .fill(swatch)
+                        .frame(width: 7, height: 7)
                 }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .sidebarRow()
+            .contentShape(Rectangle())
+            .onTapGesture { isExpanded.toggle() }
+            .contextMenu {
+                Button("Hide Schema") {
+                    var updated = connection
+                    updated.hiddenSchemas.insert(schema)
+                    appState.updateConnectionSettings(updated)
+                }
+                .help("Hide from the sidebar; restore from the connection's menu")
+
+                schemaColorMenu
+
+                if appState.isConnected(connection) && !connection.isReadOnly {
+                    Divider()
+                    Button("New Table…") {
+                        appState.createTableTarget = CreateTableTarget(
+                            schema: schema,
+                            connectionID: connection.id
+                        )
+                    }
+                    Divider()
+                    Button("Rename Schema…") { renameSchema() }
+                    Button("Drop Schema…")   { dropSchema() }
+                }
+            }
         }
         .animation(nil, value: isExpanded)
+    }
+
+    /// Picker for the schema's tint color. The choice is stored on the connection and
+    /// drives the table-name color in the tabs and the quick-open list.
+    @ViewBuilder
+    private var schemaColorMenu: some View {
+        Menu("Schema Color") {
+            Button {
+                var updated = connection
+                updated.schemaColors.removeValue(forKey: schema)
+                appState.updateConnectionSettings(updated)
+            } label: {
+                Label {
+                    Text("None")
+                } icon: {
+                    Text(connection.schemaColors[schema] == nil ? "✓" : " ")
+                }
+            }
+            Divider()
+            ForEach(ConnectionColor.allCases, id: \.self) { swatch in
+                Button {
+                    var updated = connection
+                    updated.schemaColors[schema] = swatch
+                    appState.updateConnectionSettings(updated)
+                } label: {
+                    Label {
+                        Text(swatch.rawValue.capitalized)
+                    } icon: {
+                        Text(connection.schemaColors[schema] == swatch ? "✓" : "●")
+                            .foregroundColor(swatch.color)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Subviews

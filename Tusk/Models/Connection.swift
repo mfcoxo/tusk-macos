@@ -26,6 +26,11 @@ struct Connection: Identifiable, Codable, Hashable, Sendable {
     /// Schemas the user has chosen not to see in the sidebar. Per connection, since
     /// which schemas are noise depends entirely on the database.
     var hiddenSchemas: Set<String> = []
+    /// A color the user has assigned to a schema, keyed by schema name. Table names
+    /// from a colored schema are tinted with it in the tabs and the quick-open list,
+    /// so you can tell at a glance which schema a tab belongs to. A schema with no
+    /// entry here is drawn in the default text color.
+    var schemaColors: [String: ConnectionColor] = [:]
 
     // SSH tunnel
     var sshEnabled: Bool = false
@@ -45,6 +50,12 @@ struct Connection: Identifiable, Codable, Hashable, Sendable {
 
     var displayHost: String {
         connectionType == .cloudSQL ? cloudSQLInstanceConnectionName : "\(host):\(port)"
+    }
+
+    /// The color a schema's objects should be tinted with in tabs and the quick-open
+    /// list, or nil when the user hasn't assigned one to this schema.
+    func color(forSchema schema: String) -> Color? {
+        schemaColors[schema]?.color
     }
 }
 
@@ -67,6 +78,7 @@ extension Connection {
         groupLabel  = try c.decodeIfPresent(String.self,  forKey: .groupLabel)  ?? ""
         notes       = try c.decodeIfPresent(String.self,  forKey: .notes)       ?? ""
         hiddenSchemas = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenSchemas) ?? []
+        schemaColors = try c.decodeIfPresent([String: ConnectionColor].self, forKey: .schemaColors) ?? [:]
         sshEnabled  = try c.decodeIfPresent(Bool.self,    forKey: .sshEnabled)  ?? false
         sshHost     = try c.decodeIfPresent(String.self,  forKey: .sshHost)     ?? ""
         sshPort     = try c.decodeIfPresent(Int.self,     forKey: .sshPort)     ?? 22

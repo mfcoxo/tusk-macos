@@ -1188,6 +1188,20 @@ struct DetailTab: Identifiable, Hashable {
             }
         }
 
+        /// The schema this tab's object lives in, for tinting its title by schema
+        /// color. Nil for tabs that aren't scoped to a single schema.
+        var schema: String? {
+            switch self {
+            case .table(_, let schema, _),
+                 .enumType(_, let schema, _),
+                 .sequence(_, let schema, _),
+                 .function(_, let schema, _, _):
+                return schema
+            case .activityMonitor, .role, .queryEditor:
+                return nil
+            }
+        }
+
         /// True for tabs that render a table's rows. Those are bound to one database
         /// and must close when the connection switches to another. Exhaustive on
         /// purpose: a new kind will not compile until it has been classified.

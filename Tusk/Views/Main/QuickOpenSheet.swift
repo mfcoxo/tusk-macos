@@ -9,6 +9,8 @@ private struct QuickOpenEntry: Identifiable, Hashable {
     let schema: String
     let name: String
     let type: TableInfo.TableType
+    /// The color assigned to this entry's schema, if any — tints the table name.
+    let schemaColor: ConnectionColor?
 
     // Precomputed search forms — lowercased with `_` and `-` folded to spaces, so
     // typing "order items" finds `order_items` and vice versa.
@@ -19,12 +21,13 @@ private struct QuickOpenEntry: Identifiable, Hashable {
     var id: String { "\(connectionID)\u{0}\(schema)\u{0}\(name)" }
     var icon: String { type == .view ? "eye" : "tablecells" }
 
-    init(connectionID: UUID, connectionName: String, schema: String, name: String, type: TableInfo.TableType) {
+    init(connectionID: UUID, connectionName: String, schema: String, name: String, type: TableInfo.TableType, schemaColor: ConnectionColor?) {
         self.connectionID = connectionID
         self.connectionName = connectionName
         self.schema = schema
         self.name = name
         self.type = type
+        self.schemaColor = schemaColor
         self.searchName = searchForm(name)
         self.searchSchema = searchForm(schema)
         self.searchConnection = searchForm(connectionName)
@@ -123,7 +126,8 @@ struct QuickOpenSheet: View {
                         connectionName: connection.name,
                         schema: $0.schema,
                         name: $0.name,
-                        type: $0.type
+                        type: $0.type,
+                        schemaColor: connection.schemaColors[$0.schema]
                     )
                 }
         }
@@ -243,6 +247,7 @@ struct QuickOpenSheet: View {
             Text(entry.name)
                 .font(.body)
                 .fontWeight(.medium)
+                .foregroundStyle(entry.schemaColor?.color ?? Color.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
