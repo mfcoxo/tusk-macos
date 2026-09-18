@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AppKit
 
 // MARK: - ConnectionType
 
@@ -26,11 +27,11 @@ struct Connection: Identifiable, Codable, Hashable, Sendable {
     /// Schemas the user has chosen not to see in the sidebar. Per connection, since
     /// which schemas are noise depends entirely on the database.
     var hiddenSchemas: Set<String> = []
-    /// A color the user has assigned to a schema, keyed by schema name. Table names
-    /// from a colored schema are tinted with it in the tabs and the quick-open list,
-    /// so you can tell at a glance which schema a tab belongs to. A schema with no
-    /// entry here is drawn in the default text color.
-    var schemaColors: [String: ConnectionColor] = [:]
+    /// A color the user has assigned to a schema, keyed by schema name. The icon for
+    /// tables from a colored schema is tinted with it in the tabs and the quick-open
+    /// list, so you can tell at a glance which schema a tab belongs to. A schema with
+    /// no entry here uses the default icon color.
+    var schemaColors: [String: SchemaColor] = [:]
 
     // SSH tunnel
     var sshEnabled: Bool = false
@@ -78,7 +79,7 @@ extension Connection {
         groupLabel  = try c.decodeIfPresent(String.self,  forKey: .groupLabel)  ?? ""
         notes       = try c.decodeIfPresent(String.self,  forKey: .notes)       ?? ""
         hiddenSchemas = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenSchemas) ?? []
-        schemaColors = try c.decodeIfPresent([String: ConnectionColor].self, forKey: .schemaColors) ?? [:]
+        schemaColors = try c.decodeIfPresent([String: SchemaColor].self, forKey: .schemaColors) ?? [:]
         sshEnabled  = try c.decodeIfPresent(Bool.self,    forKey: .sshEnabled)  ?? false
         sshHost     = try c.decodeIfPresent(String.self,  forKey: .sshHost)     ?? ""
         sshPort     = try c.decodeIfPresent(Int.self,     forKey: .sshPort)     ?? 22
@@ -106,6 +107,40 @@ enum ConnectionColor: String, Codable, CaseIterable, Sendable {
         case .purple: return .purple
         case .gray:   return .secondary
         }
+    }
+}
+
+// MARK: - Schema color (an arbitrary color the user picked for a schema)
+
+/// A color the user picked for a schema with the native color picker, stored as sRGB
+/// components so it can round-trip through JSON — SwiftUI's `Color` isn't `Codable` on
+/// its own. Drives the table icon tint in the tabs and the quick-open list.
+struct SchemaColor: Codable, Hashable, Sendable {
+    var red: Double
+    var green: Double
+    var blue: Double
+    var opacity: Double
+
+    var color: Color {
+        Color(.sRGB, red: red, green: green, blue: blue, opacity: opacity)
+    }
+
+    init(red: Double, green: Double, blue: Double, opacity: Double = 1) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.opacity = opacity
+    }
+
+    /// Resolves a SwiftUI color to sRGB components via AppKit so it can be stored.
+    init(_ color: Color) {
+        let srgb = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        self.init(
+            red:     Double(srgb.redComponent),
+            green:   Double(srgb.greenComponent),
+            blue:    Double(srgb.blueComponent),
+            opacity: Double(srgb.alphaComponent)
+        )
     }
 }
 

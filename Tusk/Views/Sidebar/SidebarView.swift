@@ -308,6 +308,7 @@ private struct SchemaRow: View {
     @State private var enumsExpanded: Bool = false
     @State private var sequencesExpanded: Bool = false
     @State private var functionsExpanded: Bool = false
+    @State private var showingColorPopover: Bool = false
 
     init(schema: String, tables: [TableInfo], views: [TableInfo], enums: [EnumInfo], sequences: [SequenceInfo], functions: [FunctionInfo], onlyTables: Bool, connection: Connection, tableSizes: [String: TableSizeInfo] = [:]) {
         self.schema = schema
@@ -471,7 +472,11 @@ private struct SchemaRow: View {
                 }
                 .help("Hide from the sidebar; restore from the connection's menu")
 
-                schemaColorMenu
+                Button("Set Color…") { showingColorPopover = true }
+                    .help("Tint this schema's table icons in the tabs and quick-open list")
+                if connection.schemaColors[schema] != nil {
+                    Button("Clear Color") { clearSchemaColor() }
+                }
 
                 if appState.isConnected(connection) && !connection.isReadOnly {
                     Divider()
@@ -486,42 +491,47 @@ private struct SchemaRow: View {
                     Button("Drop Schema…")   { dropSchema() }
                 }
             }
+            .popover(isPresented: $showingColorPopover, arrowEdge: .trailing) {
+                schemaColorPopover
+            }
         }
         .animation(nil, value: isExpanded)
     }
 
-    /// Picker for the schema's tint color. The choice is stored on the connection and
-    /// drives the table-name color in the tabs and the quick-open list.
-    @ViewBuilder
-    private var schemaColorMenu: some View {
-        Menu("Schema Color") {
-            Button {
+    /// Live binding to the schema's tint color. Reading falls back to the connection's
+    /// own color so the picker opens on a sensible starting point; writing stores the
+    /// pick and persists it, which retints the tabs and quick-open list at once.
+    private var schemaColorBinding: Binding<Color> {
+        Binding(
+            get: { connection.color(forSchema: schema) ?? connection.color.color },
+            set: { picked in
                 var updated = connection
-                updated.schemaColors.removeValue(forKey: schema)
+                updated.schemaColors[schema] = SchemaColor(picked)
                 appState.updateConnectionSettings(updated)
-            } label: {
-                Label {
-                    Text("None")
-                } icon: {
-                    Text(connection.schemaColors[schema] == nil ? "✓" : " ")
-                }
             }
-            Divider()
-            ForEach(ConnectionColor.allCases, id: \.self) { swatch in
-                Button {
-                    var updated = connection
-                    updated.schemaColors[schema] = swatch
-                    appState.updateConnectionSettings(updated)
-                } label: {
-                    Label {
-                        Text(swatch.rawValue.capitalized)
-                    } icon: {
-                        Text(connection.schemaColors[schema] == swatch ? "✓" : "●")
-                            .foregroundColor(swatch.color)
-                    }
+        )
+    }
+
+    /// The native color picker for a schema, plus a way to clear the tint. Lives in a
+    /// popover because a `ColorPicker` control can't sit inside a context menu.
+    private var schemaColorPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ColorPicker("Schema color", selection: schemaColorBinding, supportsOpacity: false)
+            if connection.schemaColors[schema] != nil {
+                Button("Clear Color") {
+                    clearSchemaColor()
+                    showingColorPopover = false
                 }
             }
         }
+        .padding(14)
+        .frame(width: 220)
+    }
+
+    private func clearSchemaColor() {
+        var updated = connection
+        updated.schemaColors.removeValue(forKey: schema)
+        appState.updateConnectionSettings(updated)
     }
 
     // MARK: - Subviews
