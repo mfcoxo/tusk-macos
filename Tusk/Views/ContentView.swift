@@ -213,6 +213,20 @@ private struct DetailTabItem: View {
         return connection(for: connID)?.color.color
     }
 
+    /// The color the user assigned to this tab's schema, if any. Query editors span
+    /// no single schema, so they never carry one.
+    var schemaColor: Color? {
+        guard let connID = tab.kind.connectionID, let schema = tab.kind.schema else { return nil }
+        return connection(for: connID)?.color(forSchema: schema)
+    }
+
+    /// Title tint: the schema color when one is set, otherwise the usual
+    /// active/inactive emphasis.
+    var titleStyle: AnyShapeStyle {
+        if let schemaColor { return AnyShapeStyle(schemaColor) }
+        return isActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
+    }
+
     var body: some View {
         // Use a Button for tab activation so it doesn't compete with the
         // close button the way .onTapGesture does on macOS.
@@ -230,7 +244,8 @@ private struct DetailTabItem: View {
                     .foregroundStyle(isActive ? .primary : .secondary)
                 Text(resolvedTitle)
                     .lineLimit(1)
-                    .foregroundStyle(isActive ? .primary : .secondary)
+                    .foregroundStyle(titleStyle)
+                    .opacity(isActive || schemaColor == nil ? 1 : 0.6)
                 // Reserve space so the title doesn't shift when close button overlaps
                 Color.clear.frame(width: 22)
             }
