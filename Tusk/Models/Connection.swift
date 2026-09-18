@@ -79,7 +79,10 @@ extension Connection {
         groupLabel  = try c.decodeIfPresent(String.self,  forKey: .groupLabel)  ?? ""
         notes       = try c.decodeIfPresent(String.self,  forKey: .notes)       ?? ""
         hiddenSchemas = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenSchemas) ?? []
-        schemaColors = try c.decodeIfPresent([String: SchemaColor].self, forKey: .schemaColors) ?? [:]
+        // Defensive: a schema color is pure presentation, so an unreadable value must
+        // never fail the whole connection and drop it from the list. Any problem here
+        // falls back to "no colors" instead of throwing.
+        schemaColors = (try? c.decode([String: SchemaColor].self, forKey: .schemaColors)) ?? [:]
         sshEnabled  = try c.decodeIfPresent(Bool.self,    forKey: .sshEnabled)  ?? false
         sshHost     = try c.decodeIfPresent(String.self,  forKey: .sshHost)     ?? ""
         sshPort     = try c.decodeIfPresent(Int.self,     forKey: .sshPort)     ?? 22
@@ -140,6 +143,26 @@ struct SchemaColor: Codable, Hashable, Sendable {
             green:   Double(srgb.greenComponent),
             blue:    Double(srgb.blueComponent),
             opacity: Double(srgb.alphaComponent)
+        )
+    }
+
+    /// Decodes the object form written by the color picker, or migrates a legacy
+    /// palette name (e.g. "green") that an earlier build stored here. Encoding always
+    /// uses the object form (the synthesized encoder).
+    init(from decoder: any Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let name = try? single.decode(String.self),
+           let palette = ConnectionColor(rawValue: name) {
+            let migrated = SchemaColor(palette.color)
+            self.init(red: migrated.red, green: migrated.green, blue: migrated.blue, opacity: migrated.opacity)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            red:     try c.decode(Double.self, forKey: .red),
+            green:   try c.decode(Double.self, forKey: .green),
+            blue:    try c.decode(Double.self, forKey: .blue),
+            opacity: try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1
         )
     }
 }
