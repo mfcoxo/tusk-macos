@@ -1012,6 +1012,52 @@ private struct LinkChoice: Identifiable {
     let value: FilterValue
 }
 
+/// How much of a value a single-line cell can ever show. Anything past the first line
+/// is off-screen, and anything past this many characters is wider than a cell at any
+/// usable width — so building `Text` from the whole of a large JSON blob would cost
+/// layout and diffing for pixels that never render. Shared by the grid's fit-to-contents
+/// measurement so the two cannot drift apart.
+let gridCellSampleLength = 200
+
+/// Vertical padding inside a data cell. File-level so the grid's page-scroll maths and
+/// the row/cell views measure a row the same way.
+let gridCellVerticalPadding: CGFloat = 5
+
+/// The part of a value a single-line cell actually shows: the first line, capped at
+/// `gridCellSampleLength` characters, with an ellipsis when something was cut. Walks at
+/// most that many characters, so it costs the same on a 20-byte value and a 20 KB one.
+func visibleCellValue(_ value: String) -> String {
+    var end = value.startIndex
+    var count = 0
+    while end < value.endIndex, count < gridCellSampleLength, !value[end].isNewline {
+        end = value.index(after: end)
+        count += 1
+    }
+    let head = String(value[..<end])
+    return end < value.endIndex ? head + "…" : head
+}
+
+/// The `Text` for one cell. Pure over `(cell, isLink)`, so it lives at file scope and
+/// both the plain and link cases feed through `visibleCellValue`.
+func cellTextView(_ cell: QueryCell, isLink: Bool) -> Text {
+    if cell.isNull {
+        return Text("NULL").foregroundStyle(.tertiary).italic()
+    }
+    if case .text(let s) = cell, s.isEmpty {
+        return Text("''").foregroundStyle(.tertiary).italic()
+    }
+    if isLink {
+        return Text(visibleCellValue(cell.displayValue)).foregroundStyle(.tint).underline()
+    }
+    // A checkbox reads at a glance in a way "true" / "false" never does. Kept after the
+    // link case so a linked column always still looks clickable.
+    if case .bool(let flag) = cell {
+        let box = Text(Image(systemName: flag ? "checkmark.square.fill" : "square"))
+        return flag ? box.foregroundStyle(.tint) : box.foregroundStyle(.secondary)
+    }
+    return Text(visibleCellValue(cell.displayValue)).foregroundStyle(.primary)
+}
+
 struct ResultsGrid: View {
     let result: QueryResult
     /// Identifies the per-table config (order, visibility, pinning, widths, links)
@@ -1083,14 +1129,10 @@ struct ResultsGrid: View {
     /// Widest a fit will go. Without a ceiling, one JSON or description column takes
     /// the whole window and pushes every other column off the right edge.
     private let maxFittedWidth: CGFloat = 500
-    /// How much of a value a fit measures. Anything longer is already past
-    /// `maxFittedWidth` at any usable font size, so a 50 kB JSON blob costs no more
-    /// to measure than a word does.
-    private let fitSampleLength = 200
     /// Vertical padding inside a data cell — the breathing room above and below the
     /// text. Also what the page-scroll maths measures a row by, so the two cannot
-    /// drift apart.
-    private let cellVerticalPadding: CGFloat = 5
+    /// drift apart. The row and cell views measure the same padding.
+    private let cellVerticalPadding = gridCellVerticalPadding
     @State private var config = TableViewConfig()
     /// The resize in progress. One at a time — there is only one pointer — so this is
     /// a single value rather than a table keyed by column, which is also what keeps a
@@ -1164,10 +1206,10 @@ struct ResultsGrid: View {
         case .null:                        return measuredWidth("NULL", font: font)
         case .text(let s) where s.isEmpty: return measuredWidth("''", font: font)
         default:
-            // Cells are single-line, so only the first line is ever on screen — and
-            // only a bounded prefix of it, since anything longer is past the ceiling.
-            let visible = cell.displayValue.prefix { !$0.isNewline }.prefix(fitSampleLength)
-            return measuredWidth(String(visible), font: font)
+            // The same bounded prefix the cell renders — first line, capped — so what is
+            // measured is what is shown. `visibleCellValue` caps first, so measuring a
+            // 20 kB blob costs the same as a word.
+            return measuredWidth(visibleCellValue(cell.displayValue), font: font)
         }
     }
 
@@ -1447,10 +1489,11 @@ struct ResultsGrid: View {
         ScrollView([.horizontal, .vertical]) {
             ScrollViewReader { proxy in
                 let allIndices = orderedVisibleIndices
+                let ctx = columnContext(allIndices)
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(result.rows.indices, id: \.self) { rowIndex in
-                            dataRow(rowIndex: rowIndex, colIndices: allIndices)
+                            rowView(rowIndex: rowIndex, ctx)
                         }
                     } header: {
                         headerRow(colIndices: allIndices)
@@ -1476,13 +1519,16 @@ struct ResultsGrid: View {
         let nonPinnedIndices = nonPinnedColIndices
         let leftWidth = totalPinnedWidth
 
+        let pinnedCtx = columnContext(pinnedIndices)
+        let nonPinnedCtx = columnContext(nonPinnedIndices)
+
         HStack(spacing: 0) {
             // Left pane — pinned columns, vertical scroll only
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(result.rows.indices, id: \.self) { rowIndex in
-                            dataRow(rowIndex: rowIndex, colIndices: pinnedIndices)
+                            rowView(rowIndex: rowIndex, pinnedCtx)
                         }
                     } header: {
                         headerRow(colIndices: pinnedIndices)
@@ -1505,7 +1551,7 @@ struct ResultsGrid: View {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                             Section {
                                 ForEach(result.rows.indices, id: \.self) { rowIndex in
-                                    dataRow(rowIndex: rowIndex, colIndices: nonPinnedIndices)
+                                    rowView(rowIndex: rowIndex, nonPinnedCtx)
                                 }
                             } header: {
                                 headerRow(colIndices: nonPinnedIndices)
@@ -1522,179 +1568,128 @@ struct ResultsGrid: View {
         }
     }
 
-    @ViewBuilder
-    private func dataRow(rowIndex: Int, colIndices: [Int]) -> some View {
-        let row = result.rows[rowIndex]
-        let isSelected = selectedRows.contains(rowIndex)
-        HStack(spacing: 0) {
-            ForEach(colIndices, id: \.self) { colIndex in
-                if editingInline && editingRowIndex == rowIndex && editingColIndex == colIndex {
-                    inlineEditor(colIndex: colIndex)
-                } else {
-                    dataCell(rowIndex: rowIndex, colIndex: colIndex, cell: row[colIndex])
-                }
-            }
-        }
-        .id(rowIndex)
-        .background(rowBackground(rowIndex: rowIndex, isSelected: isSelected))
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    guard value.translation == .zero else { return }
-                    guard !NSEvent.modifierFlags.contains(.control) else { return }
-                    // A click inside the row being edited belongs to the field —
-                    // taking focus for the grid here would end the edit on every
-                    // caret placement. Clicking any other row does end it.
-                    if editingInline && editingRowIndex == rowIndex { return }
-                    if editingInline { clearEditing() }
-                    isFocused = true
-                    handleRowTap(rowIndex: rowIndex)
-                    // Put the copy cursor on whichever column the click landed in.
-                    // Measured in the row's own space, so it reads the same column in
-                    // the pinned pane and the scrolling one.
-                    if let colIndex = columnAt(x: value.location.x, in: colIndices) {
-                        cellCursor = CellCursor(rowIndex: rowIndex, colIndex: colIndex)
-                    }
-                }
+    // MARK: - Row assembly
+
+    /// The per-column facts a row needs, computed once for a whole layout pass instead
+    /// of once per cell: width, link targets, whether the column is a derived
+    /// expression, and its data type. All rows in a pass share these, so an equatable
+    /// row compares them by buffer identity in the common case.
+    private struct ColumnContext: Equatable {
+        let colIndices: [Int]
+        let widths: [CGFloat]
+        let links: [[ColumnLink]]
+        let derived: [Bool]
+        let dataTypes: [String]
+    }
+
+    private func columnContext(_ colIndices: [Int]) -> ColumnContext {
+        ColumnContext(
+            colIndices: colIndices,
+            widths:    colIndices.map { columnWidth($0) },
+            links:     colIndices.map { links(forColumn: columnName($0)) },
+            derived:   colIndices.map { isDerived($0) },
+            dataTypes: colIndices.map { $0 < result.columns.count ? result.columns[$0].dataType : "" }
         )
-        .contextMenu {
-            rowContextMenuItems(rowIndex: rowIndex)
+    }
+
+    /// One equatable row. When `ResultsGrid.body` re-runs but nothing about this row
+    /// changed — the common case for a parent redraw, a filter keystroke, or a cursor
+    /// move in another row — `DataRow`'s `==` lets SwiftUI skip rebuilding it.
+    private func rowView(rowIndex: Int, _ ctx: ColumnContext) -> some View {
+        let cells = ctx.colIndices.map { result.rows[rowIndex][$0] }
+        let cursorColumn: Int? = cellCursor?.rowIndex == rowIndex ? cellCursor?.colIndex : nil
+        let editingColumn: Int? = (editingInline && editingRowIndex == rowIndex) ? editingColIndex : nil
+        return DataRow(
+            rowIndex: rowIndex,
+            cells: cells,
+            colIndices: ctx.colIndices,
+            widths: ctx.widths,
+            links: ctx.links,
+            derived: ctx.derived,
+            dataTypes: ctx.dataTypes,
+            isSelected: selectedRows.contains(rowIndex),
+            selectionCount: selectedRows.count,
+            cursorColumn: cursorColumn,
+            editingColumn: editingColumn,
+            isSaving: editingColumn != nil ? isSavingEdit : false,
+            canEdit: canEdit,
+            canFollowLinks: onOpenLink != nil,
+            editingText: $editingText,
+            inlineFocus: $inlineEditFocused,
+            onRowClick: { handleRowClick(rowIndex: $0, colIndex: $1) },
+            onFollow: { handleFollow(rowIndex: $0, colIndex: $1) },
+            onOpen: { handleOpen(rowIndex: $0, colIndex: $1) },
+            onExpand: { expandCell(rowIndex: $0, colIndex: $1) },
+            onEditSheet: { handleEditSheet(rowIndex: $0, colIndex: $1) },
+            onOpenLink: { onOpenLink?($0, $1) },
+            onInlineSubmit: { Task { await commitEdit() } },
+            onInlineCancel: { clearEditing() },
+            onInlineFocusChange: { handleInlineFocusChange($0) },
+            copyCSV: { copyRowsAsCSV(columns: result.columns, rows: selectionRows(rowIndex: rowIndex)) },
+            copyJSON: { copyRowsAsJSON(columns: result.columns, rows: selectionRows(rowIndex: rowIndex)) },
+            copyInsert: copyAsInsert == nil ? nil : { copyAsInsert?(selectionRows(rowIndex: rowIndex)) },
+            deleteRows: { deletingRows = selectedRows.isEmpty ? [rowIndex] : selectedRows.sorted() }
+        )
+        .equatable()
+    }
+
+    // MARK: - Row actions
+
+    /// A single-click on a row: end an in-place edit elsewhere, take focus, update the
+    /// selection, and put the copy cursor on the clicked column.
+    private func handleRowClick(rowIndex: Int, colIndex: Int?) {
+        // A click inside the row being edited belongs to the field — taking focus for
+        // the grid would end the edit on every caret placement. Any other row ends it.
+        if editingInline && editingRowIndex == rowIndex { return }
+        if editingInline { clearEditing() }
+        isFocused = true
+        handleRowTap(rowIndex: rowIndex)
+        if let colIndex { cellCursor = CellCursor(rowIndex: rowIndex, colIndex: colIndex) }
+    }
+
+    private func handleFollow(rowIndex: Int, colIndex: Int) {
+        let cell = result.rows[rowIndex][colIndex]
+        guard let (links, value) = followableLinks(cell: cell, colIndex: colIndex) else { return }
+        follow(links, value: value, rowIndex: rowIndex, colIndex: colIndex)
+    }
+
+    /// Double-click: edit in place where the value fits a one-line field, otherwise open
+    /// the value in the detail sheet.
+    private func handleOpen(rowIndex: Int, colIndex: Int) {
+        let cell = result.rows[rowIndex][colIndex]
+        if canEdit && !isDerived(colIndex) {
+            startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell, preferInline: true)
+        } else {
+            expandCell(rowIndex: rowIndex, colIndex: colIndex)
         }
     }
 
-    /// The row-level actions — copy and delete, selection-aware. Shared by two menus
-    /// on purpose: the cell fills the whole row, so its own context menu shadows the
-    /// row's. Without these items in the cell menu, a right-click on any value would
-    /// never reach Copy Rows or Delete. The bare row menu (the sliver of empty space
-    /// past the last column) shows the same items.
-    @ViewBuilder
-    private func rowContextMenuItems(rowIndex: Int) -> some View {
-        let row = result.rows[rowIndex]
-        let selectionRows = selectedRows.isEmpty ? [row] : selectedRows.sorted().compactMap { result.rows.indices.contains($0) ? result.rows[$0] : nil }
-        let count = selectedRows.isEmpty ? 1 : selectedRows.count
-        let label = count == 1 ? "Row" : "\(count) Rows"
-        Button("Copy \(label) as CSV") {
-            copyRowsAsCSV(columns: result.columns, rows: selectionRows)
-        }
-        Button("Copy \(label) as JSON") {
-            copyRowsAsJSON(columns: result.columns, rows: selectionRows)
-        }
-        if let copyAsInsert {
-            Button("Copy \(label) as INSERT") {
-                copyAsInsert(selectionRows)
-            }
-        }
-        if canEdit {
-            Divider()
-            Button("Delete \(label)…", role: .destructive) {
-                deletingRows = selectedRows.isEmpty ? [rowIndex] : selectedRows.sorted()
-            }
-        }
+    private func expandCell(rowIndex: Int, colIndex: Int) {
+        let cell = result.rows[rowIndex][colIndex]
+        let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
+        expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
     }
 
-    @ViewBuilder
-    private func dataCell(rowIndex: Int, colIndex: Int, cell: QueryCell) -> some View {
-        let followable = followableLinks(cell: cell, colIndex: colIndex)
-        let isCursor = cellCursor?.rowIndex == rowIndex && cellCursor?.colIndex == colIndex
-        cellText(cell, isLink: followable != nil)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 8)
-            .padding(.vertical, cellVerticalPadding)
-            .frame(width: columnWidth(colIndex), alignment: .leading)
-            .border(Color(nsColor: .separatorColor), width: 0.5)
-            // The cell under the copy cursor gets an accent outline, like the active
-            // cell in a spreadsheet, so it is clear what ⌘C will copy.
-            .overlay {
-                if isCursor {
-                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
-                }
-            }
-            // Without this a cell only hit-tests its glyphs, so double-click, hover
-            // and right-click all miss the padding and the empty space after a short
-            // value — most of the cell, for most values.
-            .contentShape(Rectangle())
-            .modifier(CellClickGesture(
-                isLink: followable != nil,
-                onFollow: {
-                    if let (links, value) = followable {
-                        follow(links, value: value, rowIndex: rowIndex, colIndex: colIndex)
-                    }
-                },
-                onOpen: {
-                    if canEdit && !isDerived(colIndex) {
-                        // Double-click edits in place where the value fits a one-line
-                        // field; the sheet still takes JSON and anything long.
-                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell, preferInline: true)
-                    } else {
-                        let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
-                        expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
-                    }
-                }
-            ))
-            .cursor(.pointingHand, active: followable != nil)
-            .contextMenu {
-                if let (links, value) = followable {
-                    ForEach(links, id: \.self) { link in
-                        Button("Open \(link.toTable) (\(link.toColumn))…") {
-                            onOpenLink?(link, value)
-                        }
-                    }
-                    Divider()
-                }
-                Button("Copy Cell") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(cell.displayValue, forType: .string)
-                }
-                Button("View Full Value") {
-                    let dtype = colIndex < result.columns.count ? result.columns[colIndex].dataType : ""
-                    expandedCell = CellDetailContent(id: "\(rowIndex):\(colIndex)", value: cell.displayValue, columnDataType: dtype)
-                }
-                if canEdit && !isDerived(colIndex) {
-                    Divider()
-                    // The ellipsis is the promise of a dialog, and this one keeps
-                    // what a one-line field cannot offer: the NULL switch, room for
-                    // long values, and JSON formatting.
-                    Button("Edit Cell…") {
-                        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell, preferInline: false)
-                    }
-                }
-                // The cell menu shadows the row's, so the row actions live here too —
-                // this is the menu a right-click on a value actually opens.
-                Divider()
-                rowContextMenuItems(rowIndex: rowIndex)
-            }
+    private func handleEditSheet(rowIndex: Int, colIndex: Int) {
+        let cell = result.rows[rowIndex][colIndex]
+        startEditing(rowIndex: rowIndex, colIndex: colIndex, cell: cell, preferInline: false)
     }
 
-    /// In-place editor for one cell. ↵ saves, ⎋ cancels, and clicking away leaves the
-    /// value untouched — an edit is only ever written by asking for it.
-    private func inlineEditor(colIndex: Int) -> some View {
-        TextField("", text: $editingText)
-            .textFieldStyle(.plain)
-            .lineLimit(1)
-            .focused($inlineEditFocused)
-            .disabled(isSavingEdit)
-            .onSubmit { Task { await commitEdit() } }
-            .onExitCommand { clearEditing() }
-            .onChange(of: inlineEditFocused) { _, focused in
-                // Clicking away abandons the edit rather than leaving an orphaned
-                // field behind. Not while saving — the field is disabled then, which
-                // drops focus by itself — and not behind a failure alert, which needs
-                // the typed value still there when it is dismissed.
-                guard !focused, !isSavingEdit, inlineSaveError == nil else { return }
-                clearEditing()
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, cellVerticalPadding)
-            .frame(width: columnWidth(colIndex), alignment: .leading)
-            .background(Color(nsColor: .textBackgroundColor))
-            .overlay { Rectangle().strokeBorder(Color.accentColor, lineWidth: 1.5) }
-            .onAppear {
-                // A hop after insertion: focus set in the same pass as the field's
-                // own appearance doesn't stick.
-                DispatchQueue.main.async { inlineEditFocused = true }
-            }
+    /// Clicking away abandons the edit rather than leaving an orphaned field behind. Not
+    /// while saving — the field is disabled then, which drops focus by itself — and not
+    /// behind a failure alert, which needs the typed value still there when dismissed.
+    private func handleInlineFocusChange(_ focused: Bool) {
+        guard !focused, !isSavingEdit, inlineSaveError == nil else { return }
+        clearEditing()
+    }
+
+    /// The rows a row-level copy or delete acts on: the whole selection, or just this
+    /// row when nothing is selected. Read live so a menu built earlier still acts on the
+    /// current selection.
+    private func selectionRows(rowIndex: Int) -> [[QueryCell]] {
+        selectedRows.isEmpty
+            ? [result.rows[rowIndex]]
+            : selectedRows.sorted().compactMap { result.rows.indices.contains($0) ? result.rows[$0] : nil }
     }
 
     @ViewBuilder
@@ -1985,28 +1980,7 @@ struct ResultsGrid: View {
         case .bytes(let data): return "'\\x\(data.map { String(format: "%02x", $0) }.joined())'"
         }
     }
-
-
-    // MARK: - Cell rendering
-
-    private func cellText(_ cell: QueryCell, isLink: Bool = false) -> Text {
-        if cell.isNull {
-            return Text("NULL").foregroundStyle(.tertiary).italic()
-        }
-        if case .text(let s) = cell, s.isEmpty {
-            return Text("''").foregroundStyle(.tertiary).italic()
-        }
-        if isLink {
-            return Text(cell.displayValue).foregroundStyle(.tint).underline()
-        }
-        // A checkbox reads at a glance in a way "true" / "false" never does. Kept
-        // after the link case so a linked column always still looks clickable.
-        if case .bool(let flag) = cell {
-            let box = Text(Image(systemName: flag ? "checkmark.square.fill" : "square"))
-            return flag ? box.foregroundStyle(.tint) : box.foregroundStyle(.secondary)
-        }
-        return Text(cell.displayValue).foregroundStyle(.primary)
-    }
+    // MARK: - Cell links
 
     /// The links this particular cell can follow. Nil when the column has none, the
     /// value is NULL or binary, or nothing is listening for link taps.
@@ -2026,32 +2000,7 @@ struct ResultsGrid: View {
         }
     }
 
-    // MARK: - Row background
-
-    private func rowBackground(rowIndex: Int, isSelected: Bool) -> Color {
-        if isSelected {
-            return Color.accentColor.opacity(0.15)
-        }
-        // The tinted stripe leads. With the plain colour first, row 0 shares the
-        // header's background and reads as part of it rather than as data.
-        return rowIndex.isMultiple(of: 2)
-            ? Color(nsColor: .controlAlternatingRowBackgroundColors[1])
-            : Color(nsColor: .controlAlternatingRowBackgroundColors[0])
-    }
-
     // MARK: - Mouse selection
-
-    /// Which of the row's columns sits under this x, measured in the row's own
-    /// coordinate space. The row lays its cells out left to right at their configured
-    /// widths, so walking those widths finds the column the click fell in.
-    private func columnAt(x: CGFloat, in colIndices: [Int]) -> Int? {
-        var edge: CGFloat = 0
-        for colIndex in colIndices {
-            edge += columnWidth(colIndex)
-            if x < edge { return colIndex }
-        }
-        return colIndices.last
-    }
 
     private func handleRowTap(rowIndex: Int) {
         keyboardCursor = rowIndex
@@ -2137,6 +2086,286 @@ struct ResultsGrid: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(cell.displayValue, forType: .string)
         return true
+    }
+}
+
+// MARK: - Data row
+
+/// One row of the grid, and the equatable boundary that lets a re-run of
+/// `ResultsGrid.body` skip a row whose data did not change. The `==` below compares only
+/// the values that decide how the row looks; every closure and binding is excluded,
+/// because those change identity on each parent render without changing what is drawn.
+///
+/// The closures capture the grid, whose `@State` is reference-backed, so a kept row
+/// still acts on current state when one fires.
+private struct DataRow: View, Equatable {
+    let rowIndex: Int
+    /// The row's cells in display order — aligned to `colIndices`, not the raw row.
+    let cells: [QueryCell]
+    let colIndices: [Int]
+    let widths: [CGFloat]
+    let links: [[ColumnLink]]
+    let derived: [Bool]
+    let dataTypes: [String]
+    let isSelected: Bool
+    /// Drives the row-menu label ("Copy 3 Rows"). In `==` so a selection change keeps
+    /// the label honest, while leaving typing and scrolling — where it never changes —
+    /// free to skip the row.
+    let selectionCount: Int
+    let cursorColumn: Int?
+    let editingColumn: Int?
+    let isSaving: Bool
+    let canEdit: Bool
+    let canFollowLinks: Bool
+
+    // Interaction — excluded from `==`.
+    let editingText: Binding<String>
+    let inlineFocus: FocusState<Bool>.Binding
+    let onRowClick: (Int, Int?) -> Void
+    let onFollow: (Int, Int) -> Void
+    let onOpen: (Int, Int) -> Void
+    let onExpand: (Int, Int) -> Void
+    let onEditSheet: (Int, Int) -> Void
+    let onOpenLink: (ColumnLink, FilterValue) -> Void
+    let onInlineSubmit: () -> Void
+    let onInlineCancel: () -> Void
+    let onInlineFocusChange: (Bool) -> Void
+    let copyCSV: () -> Void
+    let copyJSON: () -> Void
+    let copyInsert: (() -> Void)?
+    let deleteRows: () -> Void
+
+    nonisolated static func == (lhs: DataRow, rhs: DataRow) -> Bool {
+        lhs.rowIndex == rhs.rowIndex
+            && lhs.isSelected == rhs.isSelected
+            && lhs.selectionCount == rhs.selectionCount
+            && lhs.cursorColumn == rhs.cursorColumn
+            && lhs.editingColumn == rhs.editingColumn
+            && lhs.isSaving == rhs.isSaving
+            && lhs.canEdit == rhs.canEdit
+            && lhs.canFollowLinks == rhs.canFollowLinks
+            && lhs.colIndices == rhs.colIndices
+            && lhs.widths == rhs.widths
+            && lhs.derived == rhs.derived
+            && lhs.dataTypes == rhs.dataTypes
+            && lhs.links == rhs.links
+            && lhs.cells == rhs.cells
+    }
+
+    private var rowMenuItems: RowMenuItems {
+        let count = selectionCount == 0 ? 1 : selectionCount
+        return RowMenuItems(
+            label: count == 1 ? "Row" : "\(count) Rows",
+            copyCSV: copyCSV,
+            copyJSON: copyJSON,
+            copyInsert: copyInsert,
+            canDelete: canEdit,
+            delete: deleteRows
+        )
+    }
+
+    private var background: Color {
+        if isSelected { return Color.accentColor.opacity(0.15) }
+        // The tinted stripe leads. With the plain colour first, row 0 shares the
+        // header's background and reads as part of it rather than as data.
+        return rowIndex.isMultiple(of: 2)
+            ? Color(nsColor: .controlAlternatingRowBackgroundColors[1])
+            : Color(nsColor: .controlAlternatingRowBackgroundColors[0])
+    }
+
+    /// Which of the row's columns sits under this x, walking the configured widths in
+    /// the row's own coordinate space so it reads the same in either pane.
+    private func columnAt(x: CGFloat) -> Int? {
+        var edge: CGFloat = 0
+        for (pos, colIndex) in colIndices.enumerated() {
+            edge += widths[pos]
+            if x < edge { return colIndex }
+        }
+        return colIndices.last
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(colIndices.enumerated()), id: \.element) { item in
+                cellOrEditor(pos: item.offset, colIndex: item.element)
+            }
+        }
+        .id(rowIndex)
+        .background(background)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard value.translation == .zero else { return }
+                    guard !NSEvent.modifierFlags.contains(.control) else { return }
+                    onRowClick(rowIndex, columnAt(x: value.location.x))
+                }
+        )
+        .contextMenu { rowMenuItems }
+    }
+
+    @ViewBuilder
+    private func cellOrEditor(pos: Int, colIndex: Int) -> some View {
+        if editingColumn == colIndex {
+            InlineCellEditor(
+                text: editingText,
+                focus: inlineFocus,
+                isSaving: isSaving,
+                width: widths[pos],
+                onSubmit: onInlineSubmit,
+                onCancel: onInlineCancel,
+                onFocusChange: onInlineFocusChange
+            )
+        } else {
+            let cell = cells[pos]
+            let value = FilterValue(cell)
+            let canFollow = canFollowLinks && value != nil && !links[pos].isEmpty
+            DataCell(
+                cell: cell,
+                width: widths[pos],
+                links: links[pos],
+                value: value,
+                canFollow: canFollow,
+                isCursor: cursorColumn == colIndex,
+                canEditCell: canEdit && !derived[pos],
+                rowMenu: rowMenuItems,
+                onFollow: { onFollow(rowIndex, colIndex) },
+                onOpen: { onOpen(rowIndex, colIndex) },
+                onExpand: { onExpand(rowIndex, colIndex) },
+                onEditSheet: { onEditSheet(rowIndex, colIndex) },
+                onOpenLink: onOpenLink
+            )
+        }
+    }
+}
+
+// MARK: - Data cell
+
+/// One value in a row. Not itself equatable — its parent `DataRow` is the boundary, so
+/// a cell is only rebuilt when its row is, which is already only when something changed.
+private struct DataCell: View {
+    let cell: QueryCell
+    let width: CGFloat
+    let links: [ColumnLink]
+    let value: FilterValue?
+    let canFollow: Bool
+    let isCursor: Bool
+    let canEditCell: Bool
+    let rowMenu: RowMenuItems
+    let onFollow: () -> Void
+    let onOpen: () -> Void
+    let onExpand: () -> Void
+    let onEditSheet: () -> Void
+    let onOpenLink: (ColumnLink, FilterValue) -> Void
+
+    var body: some View {
+        cellTextView(cell, isLink: canFollow)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 8)
+            .padding(.vertical, gridCellVerticalPadding)
+            .frame(width: width, alignment: .leading)
+            .border(Color(nsColor: .separatorColor), width: 0.5)
+            // The cell under the copy cursor gets an accent outline, like the active
+            // cell in a spreadsheet, so it is clear what ⌘C will copy.
+            .overlay {
+                if isCursor {
+                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
+            // Without this a cell only hit-tests its glyphs, so double-click, hover and
+            // right-click all miss the padding and the empty space after a short value.
+            .contentShape(Rectangle())
+            .modifier(CellClickGesture(isLink: canFollow, onFollow: onFollow, onOpen: onOpen))
+            .cursor(.pointingHand, active: canFollow)
+            .contextMenu {
+                if canFollow, let value {
+                    ForEach(links, id: \.self) { link in
+                        Button("Open \(link.toTable) (\(link.toColumn))…") {
+                            onOpenLink(link, value)
+                        }
+                    }
+                    Divider()
+                }
+                Button("Copy Cell") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(cell.displayValue, forType: .string)
+                }
+                Button("View Full Value", action: onExpand)
+                if canEditCell {
+                    Divider()
+                    // The ellipsis is the promise of a dialog, and this one keeps what a
+                    // one-line field cannot offer: the NULL switch, room for long values,
+                    // and JSON formatting.
+                    Button("Edit Cell…", action: onEditSheet)
+                }
+                // The cell menu shadows the row's, so the row actions live here too —
+                // this is the menu a right-click on a value actually opens.
+                Divider()
+                rowMenu
+            }
+    }
+}
+
+// MARK: - Row menu items
+
+/// The row-level actions — copy and delete, selection-aware. Shared by two menus on
+/// purpose: the cell fills the whole row, so its own context menu shadows the row's.
+/// Without these in the cell menu, a right-click on any value would never reach Copy
+/// Rows or Delete. The bare row menu (the sliver past the last column) shows the same.
+private struct RowMenuItems: View {
+    let label: String
+    let copyCSV: () -> Void
+    let copyJSON: () -> Void
+    let copyInsert: (() -> Void)?
+    let canDelete: Bool
+    let delete: () -> Void
+
+    var body: some View {
+        Button("Copy \(label) as CSV", action: copyCSV)
+        Button("Copy \(label) as JSON", action: copyJSON)
+        if let copyInsert {
+            Button("Copy \(label) as INSERT", action: copyInsert)
+        }
+        if canDelete {
+            Divider()
+            Button("Delete \(label)…", role: .destructive, action: delete)
+        }
+    }
+}
+
+// MARK: - Inline cell editor
+
+/// In-place editor for one cell. ↵ saves, ⎋ cancels, and clicking away leaves the value
+/// untouched — an edit is only ever written by asking for it.
+private struct InlineCellEditor: View {
+    let text: Binding<String>
+    let focus: FocusState<Bool>.Binding
+    let isSaving: Bool
+    let width: CGFloat
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+    let onFocusChange: (Bool) -> Void
+
+    var body: some View {
+        TextField("", text: text)
+            .textFieldStyle(.plain)
+            .lineLimit(1)
+            .focused(focus)
+            .disabled(isSaving)
+            .onSubmit(onSubmit)
+            .onExitCommand(perform: onCancel)
+            .onChange(of: focus.wrappedValue) { _, focused in onFocusChange(focused) }
+            .padding(.horizontal, 8)
+            .padding(.vertical, gridCellVerticalPadding)
+            .frame(width: width, alignment: .leading)
+            .background(Color(nsColor: .textBackgroundColor))
+            .overlay { Rectangle().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+            .onAppear {
+                // A hop after insertion: focus set in the same pass as the field's own
+                // appearance doesn't stick.
+                DispatchQueue.main.async { focus.wrappedValue = true }
+            }
     }
 }
 
