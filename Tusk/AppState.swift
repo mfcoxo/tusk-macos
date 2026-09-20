@@ -52,7 +52,12 @@ final class AppState {
     var connectionRoles:      [UUID: [RoleInfo]]    = [:]
     /// Column info cache — keyed by connectionID → "schema.table" → [ColumnInfo] (#214)
     /// Invalidated on schema refresh and disconnect.
-    var columnCache:          [UUID: [String: [ColumnInfo]]] = [:]
+    ///
+    /// Kept out of observation: every reader either fetches from it inside a task or
+    /// seeds a view's `@State` from it at construction, never in a body that must react
+    /// to it. Observing it made `DetailView.body` — which builds the data grid of every
+    /// open table tab — re-run on each first open of a table, when this cache is filled.
+    @ObservationIgnored var columnCache: [UUID: [String: [ColumnInfo]]] = [:]
 
     // MARK: - UI state
     var isAddingConnection = false
