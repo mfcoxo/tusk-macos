@@ -104,10 +104,7 @@ struct DetailView: View {
                 RoleDetailView(connectionID: connID, roleName: roleName, client: client, connection: connection)
             }
         case .queryEditor(let queryTabID):
-            if let queryTab = appState.queryTabs.first(where: { $0.id == queryTabID }) {
-                let client = queryTab.connectionID.flatMap { appState.clients[$0] }
-                QueryEditorView(tab: queryTab, client: client)
-            }
+            QueryEditorTabContent(queryTabID: queryTabID)
         case .enumType(let connID, let schema, let enumName):
             if let client = appState.clients[connID],
                let connection = appState.connections.first(where: { $0.id == connID }) {
@@ -162,6 +159,24 @@ struct DetailView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+// MARK: - Query editor tab
+
+/// Resolves the query tab here rather than in `DetailView`, so a keystroke in the
+/// editor re-renders this one view and not every open tab. `DetailView.body` no longer
+/// reads `queryTabs`, so its body — which builds the full data grid of every table tab —
+/// stops re-running on each character typed.
+private struct QueryEditorTabContent: View {
+    let queryTabID: UUID
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        if let queryTab = appState.queryTabs.first(where: { $0.id == queryTabID }) {
+            let client = queryTab.connectionID.flatMap { appState.clients[$0] }
+            QueryEditorView(tab: queryTab, client: client)
         }
     }
 }

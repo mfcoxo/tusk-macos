@@ -36,7 +36,7 @@ let postgresSystemColumns: Set<String> = ["ctid", "xmin"]
 
 // MARK: - Cell value
 
-enum QueryCell: Sendable {
+enum QueryCell: Sendable, Equatable {
     case null
     case text(String)
     case integer(Int64)
